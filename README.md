@@ -5,9 +5,9 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D6?logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZmYiPjxwYXRoIGQ9Ik0wIDMuNUw5LjggMi4xdjkuNEgwem0xMS0xLjZMMjQgMHYxMS41SDExek0wIDEyLjVoOS44djkuNEwwIDIwLjV6bTExIDBIMjRWMjRsLTEzLTEuOXoiIC8+PC9zdmc+)](https://github.com/2civics/PowerShell-Desktop-Shortcut-Creator)
 [![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207.x-5391FE?logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZmYiPjxwYXRoIGQ9Ik0zIDVsNyA3LTcgN3YtM2w0LTQtNC00VjV6bTggMTJoMTB2MkgxMXYtMnoiIC8+PC9zdmc+)](https://github.com/2civics/PowerShell-Desktop-Shortcut-Creator)
 
-A standalone, dark-mode-aware Windows Forms GUI utility for creating `.lnk` Desktop shortcuts for PowerShell (`.ps1`) scripts—supporting both **Windows PowerShell 5.1** and **PowerShell 7.x (`pwsh.exe`)**, native Windows icon browsing with live preview, UAC elevation flag patching, and completely windowless background execution.
+A standalone, Windows 11 Fluent WPF GUI utility for creating .lnk Desktop shortcuts for PowerShell (.ps1) scripts, supporting Windows PowerShell 5.1 and PowerShell 7.x (pwsh.exe), adaptive Auto/Dark/Light themes, a visual icon grid picker with live preview, drag-and-drop, UAC elevation patching, and completely windowless background execution.
 
-<img width="566" height="601" alt="Screenshot 2026-11-27 133926" src="https://github.com/user-attachments/assets/99d1ed1d-de0c-42ba-b017-1543f4e0543d" />
+<img width="686" height="673" alt="Screenshot 2026-11-29 073453" src="https://github.com/user-attachments/assets/6345c3c8-1587-4eab-8597-7492b6cbfab1" />
 
 
 > **Tip:** Looking for full PowerShell Gallery discovery, publishing, script updates, and integrated shortcut creation in one suite? Check out **[PSGallery-Manager](https://www.powershellgallery.com/packages/PSGallery-Manager)** ([GitHub](https://github.com/2civics/PSGallery-Manager)).
@@ -116,6 +116,19 @@ Or run it directly by path:
 ---
 
 ## Changelog
+
+### What's New in v2.0.0
+
+**Added**
+- **WPF Fluent Design UI:** Rebuilt the entire interface from WinForms to WPF XAML using an `INotifyPropertyChanged` `ThemeManager`, `Segoe Fluent Icons`, rounded cards, slim scrollbars, placeholder watermarks, and native high-DPI scaling with `WorkArea` clamping.
+- **Adaptive `Auto | Dark | Light` Theme Sync:** Replaced the single dark/light toggle with a segmented pill control that syncs live with Windows theme changes (`SystemEvents.UserPreferenceChanged`) and applies native DWM dark title bars and rounded window corners.
+- **Built-In Visual Icon Grid Picker:** Added an interactive icon browser with index filtering and one-click presets for `imageres.dll`, `shell32.dll`, `ddores.dll`, and `pifmgr.dll`, alongside live icon preview.
+- **Drag-and-Drop Support:** Drop any `.ps1` script onto the window to populate the script path and shortcut name, or drop `.ico`, `.exe`, or `.dll` files to set the icon source.
+- **`-Theme` Startup Parameter:** Added optional `-Theme Auto|Dark|Light` support, preserved automatically across UAC/STA relaunches.
+
+**Changed**
+- **Zero WinForms / `System.Drawing` Dependencies:** Migrated file dialogs to `Microsoft.Win32.OpenFileDialog`, background PowerShell 7 installation timers to WPF `DispatcherTimer`, and icon extraction to native `Imaging.CreateBitmapSourceFromHIcon`.
+- **PowerShell 7.x `Add-Type` Compatibility:** Explicitly referenced WPF assemblies during inline C# compilation so the script compiles cleanly on both Windows PowerShell 5.1 and PowerShell 7.x (.NET 8+).
 
 ## What's New in v1.2.1
 

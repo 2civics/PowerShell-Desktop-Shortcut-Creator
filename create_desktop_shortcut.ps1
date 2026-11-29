@@ -1,6 +1,6 @@
 <#PSScriptInfo
 
-.VERSION 1.2.1
+.VERSION 2.0.0
 
 .GUID 5991d012-5e7c-4ad2-8ccf-cdb75a0fdc73
 
@@ -10,49 +10,57 @@
 
 .COPYRIGHT (c) 2026 waresoft. All rights reserved.
 
-.TAGS PowerShell Shortcut ShortcutCreator DesktopShortcut LNK Launcher GUI WinForms Windows Desktop Utility Automation DarkMode UAC Elevation ExecutionPolicy HiddenWindow pwsh PowerShell7
+.TAGS PowerShell Shortcut ShortcutCreator DesktopShortcut LNK Launcher GUI WPF FluentDesign Windows Desktop Utility Automation DarkMode UAC Elevation ExecutionPolicy HiddenWindow pwsh PowerShell7
 
 .LICENSEURI https://opensource.org/licenses/MIT
 
 .PROJECTURI https://github.com/2civics/PowerShell-Desktop-Shortcut-Creator
 
 .RELEASENOTES
+v2.0.0:
+Complete ground-up UI rebuild from WinForms to WPF with Windows 11 Fluent Design.
+- Fluent WPF Interface: Replaced WinForms with XAML-based Fluent UI using an INotifyPropertyChanged ThemeManager, Segoe Fluent Icons, rounded cards, slim scrollbars, and native high-DPI scaling.
+- Live Adaptive Theme Sync: Added Auto / Dark / Light segmented pill switcher with live Windows theme change sync (UserPreferenceChanged), DWM dark title bars, and rounded window corners.
+- Built-In Visual Icon Grid Picker: Added visual browsing and index filtering for .dll, .exe, and .ico files with quick presets for imageres.dll, shell32.dll, ddores.dll, and pifmgr.dll.
+- Drag-and-Drop Support: Drop any .ps1 script directly onto the window to populate the target path and shortcut name.
+- Zero-Dependency PowerShell 7.x Compilation: Removed System.Drawing dependencies from inline C# by passing explicit WPF assembly references and converting HICONs natively via Imaging.CreateBitmapSourceFromHIcon.
+
 v1.2.1:
-- Fixed PowerShell 7.x High-DPI & Multi-Resolution Rendering: Configured DpiUnawareGdiScaled high-DPI mode, DPI AutoScale baselines, dynamic ComboBox item heights, and WorkingArea screen clamping so the UI scales cleanly across resolutions and Windows display scales.
-- Responsive 3-Zone Layout: Replaced fixed pixel coordinates with TableLayoutPanel/FlowLayoutPanel containers, pinned the command preview and action buttons at the bottom, and auto-sized initial form height to eliminate side scrollbars on startup while supporting AutoScroll on smaller displays.
+- Fixed PowerShell 7.x High-DPI & Multi-Resolution Rendering and rebuilt responsive 3-zone layout.
 
 v1.2.0:
 - Aligned PowerShell 5.1 / 7.x mode selection, Get-Pwsh7Info detection, inline status indicator, and background winget/GitHub MSI installation with PSGallery-Manager.
-- Added the "Windows Icons..." button (shell32.dll) alongside "Choose Icon..." and "Reset".
-- Preserved the active PowerShell host executable across UAC self-elevation via (Get-Process -Id $PID).Path and restricted -STA to Windows PowerShell 5.1.
-- Fixed Add-Type compilation on PowerShell 7 (.NET 8+) by dynamically resolving loaded assembly locations for -ReferencedAssemblies.
-- Forced foreground window activation (SW_SHOW + SetForegroundWindow) on form startup and ensured deterministic COM release before binary UAC patching.
 
 v1.1.0:
-- Hid the PowerShell console window when running this utility via hidden relaunch flags and Win32 ShowWindow fallback.
-- Added a "Hidden" option to the Window dropdown to create shortcuts that execute target scripts with -WindowStyle Hidden (and start minimized to prevent window flash).
-- Automatically disables -NoExit when "Hidden" is selected to prevent orphaned background PowerShell processes.
-- Updated the live command preview to reflect -WindowStyle Hidden dynamically.
+- Hid the PowerShell console window and added the Hidden window launch mode.
 
 #>
 
-# =======================================================================
-
-# AUTO-ELEVATION, STA APARTMENT & HIDDEN CONSOLE CHECK
-
-# =======================================================================
+#Requires -Version 5.1
 
 <#
 .SYNOPSIS
-    GUI Utility to Create Desktop Shortcuts for PowerShell Scripts (PS 5.1 & 7.x + Dark Mode + Auto-Elevating + Windowless)
+    GUI Utility to Create Desktop Shortcuts for PowerShell Scripts (WPF Fluent UI + PS 5.1 & 7.x + Dark Mode + Auto-Elevating)
 .DESCRIPTION
-    Self-elevates to Administrator in the active PowerShell runtime (with STA mode on PS 5.1) with its
-    own console window hidden, automatically matches Windows 11 Dark/Light mode (with an in-app toggle),
-    lets you browse for a .ps1 script, choose between PowerShell 5.1 and PowerShell 7.x (with automatic
-    installation if missing), pick and preview a custom or Windows shell icon, configure launch flags,
-    preview the exact command, and save the resulting .lnk shortcut directly to the Desktop.
+    A standalone, Windows 11 Fluent WPF GUI utility for creating .lnk Desktop shortcuts for PowerShell (.ps1) scripts, supporting Windows PowerShell 5.1 and PowerShell 7.x (pwsh.exe), adaptive Auto/Dark/Light themes, a visual icon grid picker with live preview, drag-and-drop, UAC elevation patching, and completely windowless background execution.
+
+
+.PARAMETER Theme
+    Initial theme mode: Auto, Dark, or Light. Defaults to Auto.
 #>
 
+[CmdletBinding()]
+param(
+    [ValidateSet('Auto', 'Dark', 'Light')]
+    [string]$Theme = 'Auto'
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+# ==============================================================================
+# 1. AUTO-ELEVATION, STA APARTMENT & HIDDEN CONSOLE CHECK
+# ==============================================================================
 $currentPrincipal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
 $isAdmin = $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $isPS51  = ($PSVersionTable.PSVersion.Major -lt 6)
@@ -79,6 +87,8 @@ if (-not $isAdmin -or ($isPS51 -and -not $isSTA)) {
     }
     $relaunchArgs.Add('-File')
     $relaunchArgs.Add("`"$PSCommandPath`"")
+    $relaunchArgs.Add('-Theme')
+    $relaunchArgs.Add($Theme)
 
     $startParams = @{
         FilePath     = $currentHostExe
@@ -93,123 +103,263 @@ if (-not $isAdmin -or ($isPS51 -and -not $isSTA)) {
     exit
 }
 
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName PresentationFramework
+Add-Type -AssemblyName PresentationCore
+Add-Type -AssemblyName WindowsBase
+Add-Type -AssemblyName System.Xaml
 
-if ($PSVersionTable.PSEdition -eq 'Core') {
-    try {
-        if (([System.Windows.Forms.Application]).GetMethod('SetHighDpiMode')) {
-            [void][System.Windows.Forms.Application]::SetHighDpiMode([System.Windows.Forms.HighDpiMode]::DpiUnawareGdiScaled)
-        }
-    }
-    catch { }
-}
-try {
-    [System.Windows.Forms.Application]::SetCompatibleTextRenderingDefault($false)
-}
-catch { }
-[System.Windows.Forms.Application]::EnableVisualStyles()
+# ==============================================================================
+# 2. NATIVE WINDOWS 11 DWM, ICON EXTRACTOR & FLUENT THEME MANAGER (PS 5.1 + 7.x)
+# ==============================================================================
+if (-not ([System.Management.Automation.PSTypeName]'PSDeskCreator.ThemeManager').Type) {
+    $wpfRefs = @(
+        [System.Windows.Window].Assembly.Location,
+        [System.Windows.Media.SolidColorBrush].Assembly.Location,
+        [System.Windows.Media.Imaging.BitmapSource].Assembly.Location,
+        [System.Windows.Interop.Imaging].Assembly.Location,
+        [System.Windows.DependencyObject].Assembly.Location,
+        [System.Windows.Markup.IUriContext].Assembly.Location,
+        [System.ComponentModel.INotifyPropertyChanged].Assembly.Location,
+        [System.ComponentModel.TypeConverter].Assembly.Location
+    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
 
-# Win32 helpers for Console Hiding, DWM Dark Title Bar, Cue Banners, Shell Icon Picker, and Icon Extraction
-if (-not ([System.Management.Automation.PSTypeName]'Win32ShellHelper').Type) {
-    $refAssemblies = if ($PSVersionTable.PSEdition -eq 'Core') {
-        [AppDomain]::CurrentDomain.GetAssemblies() |
-            Where-Object { -not $_.IsDynamic -and -not [string]::IsNullOrWhiteSpace($_.Location) } |
-            ForEach-Object { $_.Location } |
-            Select-Object -Unique
-    } else {
-        @('System.Drawing')
-    }
-
-    Add-Type -ReferencedAssemblies $refAssemblies -TypeDefinition @"
+    Add-Type -ReferencedAssemblies $wpfRefs -TypeDefinition @"
 using System;
-using System.Drawing;
+using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
-public static class Win32ShellHelper {
-    [DllImport("kernel32.dll")]
-    public static extern IntPtr GetConsoleWindow();
+namespace PSDeskCreator {
+    public static class NativeMethods {
+        [DllImport("kernel32.dll")]
+        public static extern IntPtr GetConsoleWindow();
 
-    [DllImport("user32.dll")]
-    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+        [DllImport("user32.dll")]
+        public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
-    [DllImport("user32.dll")]
-    public static extern bool SetForegroundWindow(IntPtr hWnd);
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
 
-    public static void HideConsoleWindow() {
-        IntPtr hwnd = GetConsoleWindow();
-        if (hwnd != IntPtr.Zero) {
-            ShowWindow(hwnd, 0); // 0 = SW_HIDE
-        }
-    }
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool DestroyIcon(IntPtr hIcon);
 
-    [DllImport("dwmapi.dll", PreserveSig = true)]
-    public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+        [DllImport("dwmapi.dll", PreserveSig = true)]
+        public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
-    public static void SetDarkTitleBar(IntPtr hwnd, bool enabled) {
-        if (hwnd == IntPtr.Zero) return;
-        int val = enabled ? 1 : 0;
-        // 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (Win10 20H1+ & Win11), 19 = older Win10 builds
-        if (DwmSetWindowAttribute(hwnd, 20, ref val, sizeof(int)) != 0) {
-            DwmSetWindowAttribute(hwnd, 19, ref val, sizeof(int));
-        }
-    }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        public static extern uint ExtractIconExW(
+            string lpszFile,
+            int nIconIndex,
+            IntPtr[] phiconLarge,
+            IntPtr[] phiconSmall,
+            uint nIcons
+        );
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
-
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    public static extern int PickIconDlg(IntPtr hwndOwner, StringBuilder lpstrFile, int nMaxFile, ref int lpdwIconIndex);
-
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-    public static extern uint ExtractIconEx(string lpszFile, int nIconIndex, IntPtr[] phiconLarge, IntPtr[] phiconSmall, uint nIcons);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    public static extern bool DestroyIcon(IntPtr hIcon);
-
-    public static Bitmap GetIconBitmap(string filePath, int index) {
-        if (string.IsNullOrWhiteSpace(filePath)) return null;
-        string expanded = Environment.ExpandEnvironmentVariables(filePath.Trim().Trim('"'));
-        if (!File.Exists(expanded)) return null;
-
-        IntPtr[] large = new IntPtr[1];
-        IntPtr[] small = new IntPtr[1];
-        uint count = ExtractIconEx(expanded, index, large, small, 1);
-
-        if (count > 0 && large[0] != IntPtr.Zero) {
-            try {
-                using (Icon ico = Icon.FromHandle(large[0])) {
-                    return ico.ToBitmap();
+        public static void HideConsoleWindow() {
+            IntPtr hwnd = GetConsoleWindow();
+            if (hwnd != IntPtr.Zero) {
+                ShowWindow(hwnd, 0);
+                IntPtr root = GetAncestor(hwnd, 3);
+                if (root != IntPtr.Zero && root != hwnd) {
+                    ShowWindow(root, 0);
                 }
-            } finally {
-                DestroyIcon(large[0]);
-                if (small[0] != IntPtr.Zero) DestroyIcon(small[0]);
             }
         }
-        if (small[0] != IntPtr.Zero) DestroyIcon(small[0]);
 
-        if (expanded.EndsWith(".ico", StringComparison.OrdinalIgnoreCase)) {
-            try {
-                using (Icon ico = new Icon(expanded, 32, 32)) {
-                    return ico.ToBitmap();
-                }
-            } catch { }
+        public static void ApplyWindowChromeAttributes(IntPtr hwnd, bool darkMode) {
+            if (hwnd == IntPtr.Zero) return;
+            int useDark = darkMode ? 1 : 0;
+            if (DwmSetWindowAttribute(hwnd, 20, ref useDark, sizeof(int)) != 0) {
+                DwmSetWindowAttribute(hwnd, 19, ref useDark, sizeof(int));
+            }
+            int cornerPref = 2;
+            DwmSetWindowAttribute(hwnd, 33, ref cornerPref, sizeof(int));
         }
-        return null;
+
+        public static int GetEmbeddedIconCount(string filePath) {
+            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return 0;
+            try {
+                return (int)ExtractIconExW(filePath, -1, null, null, 0);
+            }
+            catch {
+                return 0;
+            }
+        }
+
+        public static BitmapSource ExtractIndexedIcon(string filePath, int index, int size) {
+            if (string.IsNullOrEmpty(filePath)) return null;
+            string expanded = Environment.ExpandEnvironmentVariables(filePath.Trim().Trim('"'));
+            if (!File.Exists(expanded)) return null;
+
+            IntPtr[] large = new IntPtr[1];
+            IntPtr[] small = new IntPtr[1];
+            try {
+                uint extracted = ExtractIconExW(expanded, index, large, small, 1);
+                IntPtr hIcon = (large[0] != IntPtr.Zero) ? large[0] : small[0];
+                if (extracted > 0 && hIcon != IntPtr.Zero) {
+                    BitmapSource bs = Imaging.CreateBitmapSourceFromHIcon(
+                        hIcon,
+                        Int32Rect.Empty,
+                        BitmapSizeOptions.FromWidthAndHeight(size, size)
+                    );
+                    bs.Freeze();
+                    return bs;
+                }
+            }
+            catch { }
+            finally {
+                if (large[0] != IntPtr.Zero) DestroyIcon(large[0]);
+                if (small[0] != IntPtr.Zero) DestroyIcon(small[0]);
+            }
+
+            if (expanded.EndsWith(".ico", StringComparison.OrdinalIgnoreCase)) {
+                try {
+                    BitmapFrame bf = BitmapFrame.Create(new Uri(expanded));
+                    bf.Freeze();
+                    return bf;
+                }
+                catch { }
+            }
+            return null;
+        }
+    }
+
+    public class ThemeManager : INotifyPropertyChanged {
+        public event PropertyChangedEventHandler PropertyChanged;
+
+        public SolidColorBrush BgBrush { get; private set; }
+        public SolidColorBrush SurfaceBrush { get; private set; }
+        public SolidColorBrush CardBrush { get; private set; }
+        public SolidColorBrush CardHoverBrush { get; private set; }
+        public SolidColorBrush InputBrush { get; private set; }
+        public SolidColorBrush PreviewBgBrush { get; private set; }
+        public SolidColorBrush PreviewFgBrush { get; private set; }
+        public SolidColorBrush BorderBrush { get; private set; }
+        public SolidColorBrush TextBrush { get; private set; }
+        public SolidColorBrush MutedBrush { get; private set; }
+        public SolidColorBrush AccentBrush { get; private set; }
+        public SolidColorBrush AccentHoverBrush { get; private set; }
+        public SolidColorBrush AccentTextBrush { get; private set; }
+        public SolidColorBrush SelectedBgBrush { get; private set; }
+        public SolidColorBrush SelectedBdBrush { get; private set; }
+        public SolidColorBrush ScrollThumbBrush { get; private set; }
+        public SolidColorBrush SuccessBrush { get; private set; }
+        public SolidColorBrush WarningBrush { get; private set; }
+        public SolidColorBrush ErrorBrush { get; private set; }
+        public SolidColorBrush ElevationBgBrush { get; private set; }
+        public SolidColorBrush ElevationFgBrush { get; private set; }
+
+        public ThemeManager() {
+            Configure(true, true);
+        }
+
+        private static SolidColorBrush MakeBrush(string hex) {
+            string h = hex.TrimStart('#');
+            byte a = 255;
+            int offset = 0;
+            if (h.Length == 8) {
+                a = Convert.ToByte(h.Substring(0, 2), 16);
+                offset = 2;
+            }
+            byte r = Convert.ToByte(h.Substring(offset, 2), 16);
+            byte g = Convert.ToByte(h.Substring(offset + 2, 2), 16);
+            byte b = Convert.ToByte(h.Substring(offset + 4, 2), 16);
+            SolidColorBrush brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+            brush.Freeze();
+            return brush;
+        }
+
+        private void OnPropertyChanged(string name) {
+            PropertyChangedEventHandler handler = PropertyChanged;
+            if (handler != null) {
+                handler(this, new PropertyChangedEventArgs(name));
+            }
+        }
+
+        public void Configure(bool darkMode, bool isElevated) {
+            if (darkMode) {
+                BgBrush          = MakeBrush("#121418");
+                SurfaceBrush     = MakeBrush("#1A1D24");
+                CardBrush        = MakeBrush("#21252E");
+                CardHoverBrush   = MakeBrush("#2A2F3B");
+                InputBrush       = MakeBrush("#161920");
+                PreviewBgBrush   = MakeBrush("#0F1116");
+                PreviewFgBrush   = MakeBrush("#BAE6FD");
+                BorderBrush      = MakeBrush("#2E3440");
+                TextBrush        = MakeBrush("#F3F4F6");
+                MutedBrush       = MakeBrush("#9CA3AF");
+                AccentBrush      = MakeBrush("#38BDF8");
+                AccentHoverBrush = MakeBrush("#0EA5E9");
+                AccentTextBrush  = MakeBrush("#0B1120");
+                SelectedBgBrush  = MakeBrush("#1E3A52");
+                SelectedBdBrush  = MakeBrush("#38BDF8");
+                ScrollThumbBrush = MakeBrush("#3B4252");
+                SuccessBrush     = MakeBrush("#4ADE80");
+                WarningBrush     = MakeBrush("#FACC15");
+                ErrorBrush       = MakeBrush("#F87171");
+                ElevationBgBrush = isElevated ? MakeBrush("#14532D") : MakeBrush("#78350F");
+                ElevationFgBrush = isElevated ? MakeBrush("#86EFAC") : MakeBrush("#FDE68A");
+            } else {
+                BgBrush          = MakeBrush("#F1F5F9");
+                SurfaceBrush     = MakeBrush("#FFFFFF");
+                CardBrush        = MakeBrush("#FFFFFF");
+                CardHoverBrush   = MakeBrush("#F8FAFC");
+                InputBrush       = MakeBrush("#F8FAFC");
+                PreviewBgBrush   = MakeBrush("#F1F5F9");
+                PreviewFgBrush   = MakeBrush("#334155");
+                BorderBrush      = MakeBrush("#CBD5E1");
+                TextBrush        = MakeBrush("#0F172A");
+                MutedBrush       = MakeBrush("#64748B");
+                AccentBrush      = MakeBrush("#0284C7");
+                AccentHoverBrush = MakeBrush("#0369A1");
+                AccentTextBrush  = MakeBrush("#FFFFFF");
+                SelectedBgBrush  = MakeBrush("#E0F2FE");
+                SelectedBdBrush  = MakeBrush("#0284C7");
+                ScrollThumbBrush = MakeBrush("#CBD5E1");
+                SuccessBrush     = MakeBrush("#16A34A");
+                WarningBrush     = MakeBrush("#B45309");
+                ErrorBrush       = MakeBrush("#DC2626");
+                ElevationBgBrush = isElevated ? MakeBrush("#DCFCE7") : MakeBrush("#FEF3C7");
+                ElevationFgBrush = isElevated ? MakeBrush("#166534") : MakeBrush("#92400E");
+            }
+            OnPropertyChanged(string.Empty);
+        }
     }
 }
 "@
 }
 
-# Ensure the hosting console window is hidden even if launched from an already-elevated STA session
-[Win32ShellHelper]::HideConsoleWindow()
+[PSDeskCreator.NativeMethods]::HideConsoleWindow()
+
+# ==============================================================================
+# 3. SYSTEM, THEME & PWSH 7 DETECTION HELPERS
+# ==============================================================================
+function Get-WindowsIsDarkMode {
+    try {
+        $val = Get-ItemPropertyValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name 'AppsUseLightTheme' -ErrorAction Stop
+        return ($val -eq 0)
+    }
+    catch {
+        return $true
+    }
+}
+
+function Resolve-UseDarkMode {
+    param([string]$Mode)
+    switch ($Mode) {
+        'Dark'  { return $true }
+        'Light' { return $false }
+        default { return (Get-WindowsIsDarkMode) }
+    }
+}
 
 function Get-Pwsh7Info {
     $foundPath = $null
 
-    # 1. PowerShellCore InstalledVersions registry keys
     foreach ($root in @(
         'HKLM:\SOFTWARE\Microsoft\PowerShellCore\InstalledVersions',
         'HKLM:\SOFTWARE\WOW6432Node\Microsoft\PowerShellCore\InstalledVersions'
@@ -220,17 +370,13 @@ function Get-Pwsh7Info {
                 $props = Get-ItemProperty -LiteralPath $sub.PSPath -ErrorAction SilentlyContinue
                 if ($null -ne $props -and -not [string]::IsNullOrWhiteSpace($props.InstallLocation)) {
                     $candidate = Join-Path -Path $props.InstallLocation -ChildPath 'pwsh.exe'
-                    if (Test-Path -LiteralPath $candidate) {
-                        $foundPath = $candidate
-                        break
-                    }
+                    if (Test-Path -LiteralPath $candidate) { $foundPath = $candidate; break }
                 }
             }
         }
         if ($foundPath) { break }
     }
 
-    # 2. App Paths registry entries
     if (-not $foundPath) {
         foreach ($appPathKey in @(
             'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\pwsh.exe',
@@ -240,16 +386,12 @@ function Get-Pwsh7Info {
                 $appVal = (Get-ItemProperty -LiteralPath $appPathKey -ErrorAction Stop).'(default)'
                 if (-not [string]::IsNullOrWhiteSpace($appVal)) {
                     $cleaned = $appVal.Trim('"')
-                    if (Test-Path -LiteralPath $cleaned) {
-                        $foundPath = $cleaned
-                        break
-                    }
+                    if (Test-Path -LiteralPath $cleaned) { $foundPath = $cleaned; break }
                 }
             } catch { }
         }
     }
 
-    # 3. Standard MSI and MSIX (WindowsApps) install paths
     if (-not $foundPath) {
         $candidates = [System.Collections.Generic.List[string]]::new()
         if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
@@ -262,46 +404,32 @@ function Get-Pwsh7Info {
             $candidates.Add((Join-Path -Path $env:LOCALAPPDATA -ChildPath 'Microsoft\WindowsApps\pwsh.exe'))
         }
         foreach ($candidate in $candidates) {
-            if (Test-Path -LiteralPath $candidate) {
-                $foundPath = $candidate
-                break
-            }
+            if (Test-Path -LiteralPath $candidate) { $foundPath = $candidate; break }
         }
     }
 
-    # 4. PATH fallback
     if (-not $foundPath) {
         $cmd = Get-Command -Name 'pwsh.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($null -ne $cmd -and (Test-Path -LiteralPath $cmd.Source)) {
-            $foundPath = $cmd.Source
-        }
+        if ($null -ne $cmd -and (Test-Path -LiteralPath $cmd.Source)) { $foundPath = $cmd.Source }
     }
 
-    if (-not $foundPath) {
-        return $null
-    }
+    if (-not $foundPath) { return $null }
 
-    # Resolve real package executable for icon extraction when ExePath is an MSIX App Execution Alias
     $iconPath = $foundPath
     if ($foundPath -like '*\Microsoft\WindowsApps\pwsh.exe') {
         try {
             $pkg = Get-AppxPackage -Name 'Microsoft.PowerShell' -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($null -ne $pkg -and -not [string]::IsNullOrWhiteSpace($pkg.InstallLocation)) {
                 $realExe = Join-Path -Path $pkg.InstallLocation -ChildPath 'pwsh.exe'
-                if (Test-Path -LiteralPath $realExe) {
-                    $iconPath = $realExe
-                }
+                if (Test-Path -LiteralPath $realExe) { $iconPath = $realExe }
             }
         } catch { }
     }
 
-    return [PSCustomObject]@{
-        ExePath  = $foundPath
-        IconPath = $iconPath
-    }
+    return [PSCustomObject]@{ ExePath = $foundPath; IconPath = $iconPath }
 }
 
-$script:ActiveTimers = [System.Collections.Generic.List[System.Windows.Forms.Timer]]::new()
+$script:ActiveTimers = [System.Collections.Generic.List[System.Windows.Threading.DispatcherTimer]]::new()
 
 function Invoke-AsyncTask {
     param(
@@ -314,8 +442,8 @@ function Invoke-AsyncTask {
     [void]$ps.AddScript($Work)
     $asyncResult = $ps.BeginInvoke()
 
-    $timer = New-Object System.Windows.Forms.Timer
-    $timer.Interval = 120
+    $timer = New-Object System.Windows.Threading.DispatcherTimer
+    $timer.Interval = [TimeSpan]::FromMilliseconds(100)
     [void]$script:ActiveTimers.Add($timer)
 
     $timer.Add_Tick({
@@ -323,8 +451,7 @@ function Invoke-AsyncTask {
         $timer.Stop()
         [void]$script:ActiveTimers.Remove($timer)
 
-        $result = $null
-        $errMsg = $null
+        $result = $null; $errMsg = $null
         try {
             $output = $ps.EndInvoke($asyncResult)
             if ($ps.HadErrors -and $ps.Streams.Error.Count -gt 0) {
@@ -332,12 +459,9 @@ function Invoke-AsyncTask {
             } elseif ($null -ne $output -and $output.Count -gt 0) {
                 $result = $output[$output.Count - 1]
             }
-        } catch {
-            $errMsg = $_.Exception.Message
-        } finally {
-            $ps.Dispose()
-            $timer.Dispose()
         }
+        catch { $errMsg = $_.Exception.Message }
+        finally { $ps.Dispose() }
 
         & $OnComplete $result $errMsg $State
     }.GetNewClosure())
@@ -345,561 +469,671 @@ function Invoke-AsyncTask {
     $timer.Start()
 }
 
+# ==============================================================================
+# 4. VISUAL ICON GRID PICKER MODAL (FLUENT WPF)
+# ==============================================================================
+$themeAsm = [PSDeskCreator.ThemeManager].Assembly.GetName().Name
+
+function Show-IconPickerDialog {
+    param(
+        [Parameter(Mandatory)][System.Windows.Window]$OwnerWindow,
+        [bool]$UseDarkMode,
+        [string]$InitialIconSpec = ''
+    )
+
+    $pickerXaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:dc="clr-namespace:PSDeskCreator;assembly=$themeAsm"
+        Title="Visual Icon Picker" Width="780" Height="560" MinWidth="660" MinHeight="440"
+        WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="13" UseLayoutRounding="True" SnapsToDevicePixels="True">
+    <Window.Resources>
+        <dc:ThemeManager x:Key="Theme"/>
+        <Style TargetType="{x:Type ScrollBar}">
+            <Setter Property="Width" Value="8"/><Setter Property="MinWidth" Value="8"/><Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="{x:Type ScrollBar}"><Grid Background="Transparent" Margin="1,2"><Track x:Name="PART_Track" IsDirectionReversed="True"><Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="{x:Type Thumb}"><Border Background="{Binding ScrollThumbBrush, Source={StaticResource Theme}}" CornerRadius="4"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb></Track></Grid></ControlTemplate></Setter.Value></Setter>
+        </Style>
+        <Style x:Key="PPrimaryBtn" TargetType="Button">
+            <Setter Property="Background" Value="{Binding AccentBrush, Source={StaticResource Theme}}"/><Setter Property="Foreground" Value="{Binding AccentTextBrush, Source={StaticResource Theme}}"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Padding" Value="16,8"/><Setter Property="Cursor" Value="Hand"/><Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border></ControlTemplate></Setter.Value></Setter>
+            <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{Binding AccentHoverBrush, Source={StaticResource Theme}}"/></Trigger></Style.Triggers>
+        </Style>
+        <Style x:Key="PSecondaryBtn" TargetType="Button">
+            <Setter Property="Background" Value="{Binding CardBrush, Source={StaticResource Theme}}"/><Setter Property="Foreground" Value="{Binding TextBrush, Source={StaticResource Theme}}"/><Setter Property="BorderBrush" Value="{Binding BorderBrush, Source={StaticResource Theme}}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="11,6"/><Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border></ControlTemplate></Setter.Value></Setter>
+            <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{Binding CardHoverBrush, Source={StaticResource Theme}}"/></Trigger></Style.Triggers>
+        </Style>
+        <Style x:Key="PTextBox" TargetType="TextBox">
+            <Setter Property="Background" Value="{Binding InputBrush, Source={StaticResource Theme}}"/><Setter Property="Foreground" Value="{Binding TextBrush, Source={StaticResource Theme}}"/><Setter Property="CaretBrush" Value="{Binding AccentBrush, Source={StaticResource Theme}}"/><Setter Property="BorderBrush" Value="{Binding BorderBrush, Source={StaticResource Theme}}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="10,6"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox"><Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7"><Grid><ScrollViewer x:Name="PART_ContentHost" Margin="2,0" VerticalAlignment="Center"/><TextBlock x:Name="Wm" Text="{TemplateBinding Tag}" Margin="10,0" Foreground="{Binding MutedBrush, Source={StaticResource Theme}}" Opacity="0.7" IsHitTestVisible="False" VerticalAlignment="Center" Visibility="Collapsed"/></Grid></Border><ControlTemplate.Triggers><Trigger Property="Text" Value=""><Setter TargetName="Wm" Property="Visibility" Value="Visible"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+        </Style>
+    </Window.Resources>
+    <Window.Background><Binding Path="BgBrush" Source="{StaticResource Theme}"/></Window.Background>
+    <Window.Foreground><Binding Path="TextBrush" Source="{StaticResource Theme}"/></Window.Foreground>
+    <Grid Margin="18">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Grid Grid.Row="0" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBox x:Name="TxtIconFile" Grid.Column="0" Style="{StaticResource PTextBox}" Margin="0,0,8,0"/>
+            <Button x:Name="BtnBrowseLib" Grid.Column="1" Content="Browse .exe / .dll / .ico..." Style="{StaticResource PSecondaryBtn}"/>
+        </Grid>
+        <Grid Grid.Row="1" Margin="0,0,0,12">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="155"/></Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="Presets:" FontSize="12" Foreground="{Binding MutedBrush, Source={StaticResource Theme}}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <Button x:Name="BtnPresetImageres" Content="imageres.dll" Style="{StaticResource PSecondaryBtn}" FontSize="11.5" Margin="0,0,6,0"/>
+                <Button x:Name="BtnPresetShell32" Content="shell32.dll" Style="{StaticResource PSecondaryBtn}" FontSize="11.5" Margin="0,0,6,0"/>
+                <Button x:Name="BtnPresetDdores" Content="ddores.dll" Style="{StaticResource PSecondaryBtn}" FontSize="11.5" Margin="0,0,6,0"/>
+                <Button x:Name="BtnPresetPifmgr" Content="pifmgr.dll" Style="{StaticResource PSecondaryBtn}" FontSize="11.5"/>
+            </StackPanel>
+            <TextBox x:Name="TxtIndexFilter" Grid.Column="1" Style="{StaticResource PTextBox}" Tag="Filter index (e.g. 15)"/>
+        </Grid>
+        <Border Grid.Row="2" Background="{Binding SurfaceBrush, Source={StaticResource Theme}}" BorderBrush="{Binding BorderBrush, Source={StaticResource Theme}}" BorderThickness="1" CornerRadius="10" Padding="6">
+            <ListBox x:Name="LstIcons" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <ListBox.ItemsPanel><ItemsPanelTemplate><WrapPanel IsItemsHost="True" Orientation="Horizontal"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Background" Value="{Binding CardBrush, Source={StaticResource Theme}}"/><Setter Property="BorderBrush" Value="{Binding BorderBrush, Source={StaticResource Theme}}"/><Setter Property="Padding" Value="0"/><Setter Property="Margin" Value="5"/>
+                        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="8" Width="78" Height="78" Cursor="Hand"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border></ControlTemplate></Setter.Value></Setter>
+                        <Style.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{Binding CardHoverBrush, Source={StaticResource Theme}}"/></Trigger>
+                            <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{Binding SelectedBgBrush, Source={StaticResource Theme}}"/><Setter Property="BorderBrush" Value="{Binding SelectedBdBrush, Source={StaticResource Theme}}"/></Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Image Source="{Binding Image}" Width="36" Height="36" RenderOptions.BitmapScalingMode="HighQuality" Margin="0,2,0,5"/>
+                            <TextBlock Text="{Binding Label}" FontSize="11" Foreground="{Binding MutedBrush, Source={StaticResource Theme}}" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Border>
+        <Grid Grid.Row="3" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock x:Name="TxtPickerStatus" Grid.Column="0" Text="Select an icon tile..." FontSize="12" Foreground="{Binding MutedBrush, Source={StaticResource Theme}}" VerticalAlignment="Center"/>
+            <Button x:Name="BtnPickerCancel" Grid.Column="1" Content="Cancel" Style="{StaticResource PSecondaryBtn}" Margin="0,0,8,0"/>
+            <Button x:Name="BtnPickerUse" Grid.Column="2" Content="Use Selected Icon" Style="{StaticResource PPrimaryBtn}"/>
+        </Grid>
+    </Grid>
+</Window>
+"@
+
+    [xml]$pxml = $pickerXaml
+    $pickerWin = [System.Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader($pxml)))
+    $pickerWin.Owner = $OwnerWindow
+    $pickerWin.Resources['Theme'].Configure($UseDarkMode, $true)
+
+    $pickerWin.Add_SourceInitialized({
+        $phwnd = (New-Object System.Windows.Interop.WindowInteropHelper($pickerWin)).Handle
+        if ($phwnd -ne [IntPtr]::Zero) { [PSDeskCreator.NativeMethods]::ApplyWindowChromeAttributes($phwnd, $UseDarkMode) }
+    })
+
+    $txtIconFile       = $pickerWin.FindName('TxtIconFile')
+    $btnBrowseLib      = $pickerWin.FindName('BtnBrowseLib')
+    $btnPresetImageres = $pickerWin.FindName('BtnPresetImageres')
+    $btnPresetShell32  = $pickerWin.FindName('BtnPresetShell32')
+    $btnPresetDdores   = $pickerWin.FindName('BtnPresetDdores')
+    $btnPresetPifmgr   = $pickerWin.FindName('BtnPresetPifmgr')
+    $txtIndexFilter    = $pickerWin.FindName('TxtIndexFilter')
+    $lstIcons          = $pickerWin.FindName('LstIcons')
+    $txtPickerStatus   = $pickerWin.FindName('TxtPickerStatus')
+    $btnPickerCancel   = $pickerWin.FindName('BtnPickerCancel')
+    $btnPickerUse      = $pickerWin.FindName('BtnPickerUse')
+
+    $script:PickerAllTiles = @()
+    $script:PickerResult   = $null
+
+    $loadLib = {
+        param([string]$LibPath, [int]$SelectIdx = 0)
+        $cleanPath = [Environment]::ExpandEnvironmentVariables($LibPath.Trim().Trim('"'))
+        if (-not (Test-Path -LiteralPath $cleanPath -PathType Leaf)) {
+            $txtPickerStatus.Text = "File not found: $cleanPath"
+            $lstIcons.ItemsSource = @()
+            return
+        }
+        $txtIconFile.Text = $cleanPath
+        $total = [PSDeskCreator.NativeMethods]::GetEmbeddedIconCount($cleanPath)
+        if ($total -le 0) {
+            $single = [PSDeskCreator.NativeMethods]::ExtractIndexedIcon($cleanPath, 0, 48)
+            if ($single) {
+                $script:PickerAllTiles = @([PSCustomObject]@{ Index = 0; Label = '#0'; Image = $single })
+                $lstIcons.ItemsSource = $script:PickerAllTiles
+                $lstIcons.SelectedIndex = 0
+                $txtPickerStatus.Text = "Loaded icon from $(Split-Path -Path $cleanPath -Leaf)"
+            }
+            else {
+                $txtPickerStatus.Text = 'No embedded icons found in this file.'
+                $lstIcons.ItemsSource = @()
+            }
+            return
+        }
+        $limit = [Math]::Min($total, 450)
+        $tiles = New-Object 'System.Collections.Generic.List[PSObject]'
+        for ($i = 0; $i -lt $limit; $i++) {
+            $bmp = [PSDeskCreator.NativeMethods]::ExtractIndexedIcon($cleanPath, $i, 48)
+            if ($bmp) { $tiles.Add([PSCustomObject]@{ Index = $i; Label = "#$i"; Image = $bmp }) }
+        }
+        $script:PickerAllTiles = @($tiles)
+        $lstIcons.ItemsSource = $script:PickerAllTiles
+        $txtPickerStatus.Text = "Loaded $($script:PickerAllTiles.Count) of $total icons from $(Split-Path -Path $cleanPath -Leaf)"
+        $match = $script:PickerAllTiles | Where-Object { $_.Index -eq $SelectIdx } | Select-Object -First 1
+        if ($match) { $lstIcons.SelectedItem = $match; $lstIcons.ScrollIntoView($match) }
+    }
+
+    $txtIndexFilter.Add_TextChanged({
+        $q = $txtIndexFilter.Text.Trim()
+        if ([string]::IsNullOrWhiteSpace($q)) { $lstIcons.ItemsSource = $script:PickerAllTiles }
+        else { $lstIcons.ItemsSource = @($script:PickerAllTiles | Where-Object { $_.Label -like "*$q*" }) }
+    })
+
+    $btnPresetImageres.Add_Click({ & $loadLib "$env:WINDIR\System32\imageres.dll" 0 })
+    $btnPresetShell32.Add_Click({ & $loadLib "$env:WINDIR\System32\shell32.dll" 0 })
+    $btnPresetDdores.Add_Click({ & $loadLib "$env:WINDIR\System32\ddores.dll" 0 })
+    $btnPresetPifmgr.Add_Click({ & $loadLib "$env:WINDIR\System32\pifmgr.dll" 0 })
+
+    $btnBrowseLib.Add_Click({
+        $dlg = New-Object Microsoft.Win32.OpenFileDialog
+        $dlg.Title = 'Select Icon Library or Executable'
+        $dlg.Filter = 'Icon Sources (*.dll;*.exe;*.ico)|*.dll;*.exe;*.ico|All Files (*.*)|*.*'
+        if ($dlg.ShowDialog($pickerWin) -eq $true) { & $loadLib $dlg.FileName 0 }
+    })
+
+    $lstIcons.Add_SelectionChanged({
+        $sel = $lstIcons.SelectedItem
+        if ($sel) { $txtPickerStatus.Text = "Selected: $($txtIconFile.Text),$($sel.Index)" }
+    })
+    $lstIcons.Add_MouseDoubleClick({
+        $sel = $lstIcons.SelectedItem
+        if ($sel) { $script:PickerResult = "$($txtIconFile.Text),$($sel.Index)"; $pickerWin.DialogResult = $true; $pickerWin.Close() }
+    })
+    $btnPickerUse.Add_Click({
+        $sel = $lstIcons.SelectedItem
+        if ($sel) { $script:PickerResult = "$($txtIconFile.Text),$($sel.Index)"; $pickerWin.DialogResult = $true; $pickerWin.Close() }
+    })
+    $btnPickerCancel.Add_Click({ $pickerWin.DialogResult = $false; $pickerWin.Close() })
+
+    $startLib = "$env:WINDIR\System32\shell32.dll"; $startIdx = 0
+    if (-not [string]::IsNullOrWhiteSpace($InitialIconSpec)) {
+        $parts = $InitialIconSpec -split ','
+        $cand = [Environment]::ExpandEnvironmentVariables($parts[0].Trim().Trim('"'))
+        if (Test-Path -LiteralPath $cand -PathType Leaf) {
+            $startLib = $cand
+            if ($parts.Count -gt 1 -and ($parts[1].Trim() -match '^\d+$')) { $startIdx = [int]$parts[1].Trim() }
+        }
+    }
+    & $loadLib $startLib $startIdx
+    [void]$pickerWin.ShowDialog()
+    return $script:PickerResult
+}
+
+# ==============================================================================
+# 5. MAIN FLUENT WPF WINDOW XAML (MATCHING SHORTCUT STUDIO ARCHITECTURE)
+# ==============================================================================
+$mainXaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:dc="clr-namespace:PSDeskCreator;assembly=$themeAsm"
+        Title="PowerShell Desktop Shortcut Creator (Administrator)"
+        Width="700" Height="680" MinWidth="540" MinHeight="480"
+        WindowStartupLocation="CenterScreen"
+        FontFamily="Segoe UI" FontSize="13"
+        AllowDrop="True" UseLayoutRounding="True" SnapsToDevicePixels="True">
+
+    <Window.Resources>
+        <dc:ThemeManager x:Key="Theme"/>
+
+        <Style TargetType="{x:Type ScrollBar}">
+            <Setter Property="Width" Value="8"/><Setter Property="MinWidth" Value="8"/><Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ScrollBar}">
+                        <Grid Background="Transparent" Margin="1,2">
+                            <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="{x:Type Thumb}">
+                                                <Border Background="{Binding ScrollThumbBrush, Source={StaticResource Theme}}" CornerRadius="4"/>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="PrimaryButton" TargetType="Button">
+            <Setter Property="Background" Value="{Binding AccentBrush, Source={StaticResource Theme}}"/>
+            <Setter Property="Foreground" Value="{Binding AccentTextBrush, Source={StaticResource Theme}}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="18,8"/>
+            <Setter Property="MinHeight" Value="34"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{Binding AccentHoverBrush, Source={StaticResource Theme}}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="SecondaryButton" TargetType="Button">
+            <Setter Property="Background" Value="{Binding CardBrush, Source={StaticResource Theme}}"/>
+            <Setter Property="Foreground" Value="{Binding TextBrush, Source={StaticResource Theme}}"/>
+            <Setter Property="BorderBrush" Value="{Binding BorderBrush, Source={StaticResource Theme}}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="12,6"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{Binding CardHoverBrush, Source={StaticResource Theme}}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="PillRadio" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{Binding MutedBrush, Source={StaticResource Theme}}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border Background="{TemplateBinding Background}" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsChecked" Value="True">
+                    <Setter Property="Background" Value="{Binding AccentBrush, Source={StaticResource Theme}}"/>
+                    <Setter Property="Foreground" Value="{Binding AccentTextBrush, Source={StaticResource Theme}}"/>
+                </Trigger>
+                <MultiTrigger>
+                    <MultiTrigger.Conditions>
+                        <Condition Property="IsMouseOver" Value="True"/>
+                        <Condition Property="IsChecked" Value="False"/>
+                    </MultiTrigger.Conditions>
+                    <Setter Property="Background" Value="{Binding CardHoverBrush, Source={StaticResource Theme}}"/>
+                    <Setter Property="Foreground" Value="{Binding TextBrush, Source={StaticResource Theme}}"/>
+                </MultiTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="ModernTextBox" TargetType="TextBox">
+            <Setter Property="Background" Value="{Binding InputBrush, Source={StaticResource Theme}}"/>
+            <Setter Property="Foreground" Value="{Binding TextBrush, Source={StaticResource Theme}}"/>
+            <Setter Property="CaretBrush" Value="{Binding AccentBrush, Source={StaticResource Theme}}"/>
+            <Setter Property="BorderBrush" Value="{Binding BorderBrush, Source={StaticResource Theme}}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="9,6"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7">
+                            <Grid>
+                                <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                                <TextBlock x:Name="Watermark" Text="{TemplateBinding Tag}" Margin="11,6,9,6" Foreground="{Binding MutedBrush, Source={StaticResource Theme}}" Opacity="0.7" IsHitTestVisible="False" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" Visibility="Collapsed"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Text" Value="">
+                                <Setter TargetName="Watermark" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{Binding AccentBrush, Source={StaticResource Theme}}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="ModernCheckBox" TargetType="CheckBox">
+            <Setter Property="Background" Value="{Binding InputBrush, Source={StaticResource Theme}}"/>
+            <Setter Property="BorderBrush" Value="{Binding BorderBrush, Source={StaticResource Theme}}"/>
+            <Setter Property="Foreground" Value="{Binding TextBrush, Source={StaticResource Theme}}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Width="18" Height="18" CornerRadius="5" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
+                                <TextBlock x:Name="CheckGlyph" Text="&#xE73E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Foreground="{Binding AccentTextBrush, Source={StaticResource Theme}}" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+                            </Border>
+                            <ContentPresenter Margin="9,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="CheckGlyph" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsChecked" Value="True">
+                    <Setter Property="Background" Value="{Binding AccentBrush, Source={StaticResource Theme}}"/>
+                    <Setter Property="BorderBrush" Value="{Binding AccentBrush, Source={StaticResource Theme}}"/>
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.45"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="ModernComboBox" TargetType="ComboBox">
+            <Setter Property="Background" Value="{Binding InputBrush, Source={StaticResource Theme}}"/>
+            <Setter Property="Foreground" Value="{Binding TextBrush, Source={StaticResource Theme}}"/>
+            <Setter Property="BorderBrush" Value="{Binding BorderBrush, Source={StaticResource Theme}}"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <ToggleButton Focusable="False" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}" ClickMode="Press">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border Background="{Binding InputBrush, Source={StaticResource Theme}}" BorderBrush="{Binding BorderBrush, Source={StaticResource Theme}}" BorderThickness="1" CornerRadius="7">
+                                            <TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Foreground="{Binding MutedBrush, Source={StaticResource Theme}}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        </Border>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <ContentPresenter IsHitTestVisible="False" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" Margin="10,0,26,0" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                            <Popup Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
+                                <Border Background="{Binding CardBrush, Source={StaticResource Theme}}" BorderBrush="{Binding BorderBrush, Source={StaticResource Theme}}" BorderThickness="1" CornerRadius="7" Margin="0,4,0,0" MinWidth="{TemplateBinding ActualWidth}">
+                                    <ScrollViewer MaxHeight="200">
+                                        <ItemsPresenter/>
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="ComboBoxItem">
+            <Setter Property="Padding" Value="10,7"/>
+            <Setter Property="Foreground" Value="{Binding TextBrush, Source={StaticResource Theme}}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" CornerRadius="5" Margin="3,2">
+                            <ContentPresenter/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsHighlighted" Value="True">
+                    <Setter Property="Background" Value="{Binding CardHoverBrush, Source={StaticResource Theme}}"/>
+                </Trigger>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="{Binding SelectedBgBrush, Source={StaticResource Theme}}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+
+    <Window.Background>
+        <Binding Path="BgBrush" Source="{StaticResource Theme}"/>
+    </Window.Background>
+    <Window.Foreground>
+        <Binding Path="TextBrush" Source="{StaticResource Theme}"/>
+    </Window.Foreground>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- TOP FLUENT HEADER BAR -->
+        <Border Grid.Row="0" Background="{Binding SurfaceBrush, Source={StaticResource Theme}}" BorderBrush="{Binding BorderBrush, Source={StaticResource Theme}}" BorderThickness="0,0,0,1" Padding="20,13">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <Grid Grid.Column="0" VerticalAlignment="Center" Margin="0,0,14,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0" Width="38" Height="38" CornerRadius="9" Background="{Binding AccentBrush, Source={StaticResource Theme}}" Margin="0,0,12,0">
+                        <TextBlock Text="&#xE71B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="18" Foreground="{Binding AccentTextBrush, Source={StaticResource Theme}}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="PowerShell Desktop Shortcut Creator" FontSize="16.5" FontWeight="SemiBold" Foreground="{Binding TextBrush, Source={StaticResource Theme}}"/>
+                        <TextBlock Text="Browse or drop a .ps1 file, pick an icon, and configure how PowerShell runs it." FontSize="12" Foreground="{Binding MutedBrush, Source={StaticResource Theme}}" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                </Grid>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Background="{Binding ElevationBgBrush, Source={StaticResource Theme}}" CornerRadius="6" Padding="9,5" Margin="0,0,8,0" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xEA18;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="{Binding ElevationFgBrush, Source={StaticResource Theme}}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                            <TextBlock Text="Admin" FontSize="11.5" FontWeight="SemiBold" Foreground="{Binding ElevationFgBrush, Source={StaticResource Theme}}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Background="{Binding InputBrush, Source={StaticResource Theme}}" BorderBrush="{Binding BorderBrush, Source={StaticResource Theme}}" BorderThickness="1" CornerRadius="7" Padding="3">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="rbThemeAuto" Content="Auto" Style="{StaticResource PillRadio}" GroupName="ThemeGroup" IsChecked="True"/>
+                            <RadioButton x:Name="rbThemeDark" Content="Dark" Style="{StaticResource PillRadio}" GroupName="ThemeGroup" Margin="2,0"/>
+                            <RadioButton x:Name="rbThemeLight" Content="Light" Style="{StaticResource PillRadio}" GroupName="ThemeGroup"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- SCROLLABLE MIDDLE BODY -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="20,14,16,8">
+            <StackPanel>
+                <TextBlock Text="PowerShell Script (.ps1):" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="txtScriptPath" Grid.Column="0" Style="{StaticResource ModernTextBox}" Tag="Click Browse or drop a .ps1 script..." Margin="0,0,8,0"/>
+                    <Button x:Name="btnBrowse" Grid.Column="1" Content="Browse..." Style="{StaticResource SecondaryButton}" Width="92"/>
+                </Grid>
+
+                <TextBlock Text="Desktop Shortcut Name:" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                <TextBox x:Name="txtShortcutName" Style="{StaticResource ModernTextBox}" Tag="Shortcut name on Desktop" Margin="0,0,0,12"/>
+
+                <TextBlock Text="Shortcut Icon (.ico, .exe, .dll):" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                <Grid Margin="0,0,0,14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0" Width="44" Height="44" CornerRadius="8" Background="{Binding CardBrush, Source={StaticResource Theme}}" BorderBrush="{Binding BorderBrush, Source={StaticResource Theme}}" BorderThickness="1" Margin="0,0,10,0">
+                        <Image x:Name="imgIcon" Width="32" Height="32" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    </Border>
+                    <TextBox x:Name="txtIconPath" Grid.Column="1" Style="{StaticResource ModernTextBox}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="btnPickIconGrid" Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" ToolTip="Browse embedded icons visually from .dll, .exe, or .ico files">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE8A9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Foreground="{Binding AccentBrush, Source={StaticResource Theme}}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <TextBlock Text="Pick Icon Grid..." FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="btnBrowseIcon" Content="Browse..." Style="{StaticResource SecondaryButton}" Margin="0,0,6,0"/>
+                        <Button x:Name="btnResetIcon" Content="Reset" Style="{StaticResource SecondaryButton}"/>
+                    </StackPanel>
+                </Grid>
+
+                <!-- POWER SHELL LAUNCH OPTIONS CARD -->
+                <Border Background="{Binding SurfaceBrush, Source={StaticResource Theme}}" BorderBrush="{Binding BorderBrush, Source={StaticResource Theme}}" BorderThickness="1" CornerRadius="10" Padding="16">
+                    <StackPanel>
+                        <TextBlock Text="PowerShell Launch Options" FontWeight="SemiBold" FontSize="13.5" Foreground="{Binding AccentBrush, Source={StaticResource Theme}}" Margin="0,0,0,12"/>
+
+                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,10">
+                            <TextBlock Text="PowerShell Mode:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <ComboBox x:Name="cmbMode" Style="{StaticResource ModernComboBox}" Width="232" Margin="0,0,12,0"/>
+                            <TextBlock x:Name="lblModeStatus" Text="" VerticalAlignment="Center" FontSize="12"/>
+                        </WrapPanel>
+
+                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,10">
+                            <CheckBox x:Name="chkRunAs" Style="{StaticResource ModernCheckBox}" Content="Run as Administrator (UAC prompt on launch)" Margin="0,2,18,2"/>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,2">
+                                <TextBlock Text="Window:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <ComboBox x:Name="cmbWindow" Style="{StaticResource ModernComboBox}" Width="118"/>
+                            </StackPanel>
+                        </WrapPanel>
+
+                        <CheckBox x:Name="chkNoExit" Style="{StaticResource ModernCheckBox}" Content="Keep PowerShell window open after script finishes (-NoExit)" Margin="0,0,0,7"/>
+                        <CheckBox x:Name="chkBypass" Style="{StaticResource ModernCheckBox}" Content="Bypass Execution Policy (-ExecutionPolicy Bypass)" IsChecked="True" Margin="0,0,0,12"/>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Script Arguments (optional):" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                            <TextBox x:Name="txtArgs" Grid.Column="1" Style="{StaticResource ModernTextBox}" Tag="e.g. -Verbose -Environment Prod"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- PINNED COMMAND PREVIEW BOX -->
+        <StackPanel Grid.Row="2" Margin="20,4,20,10">
+            <TextBlock Text="Shortcut Target Command Preview:" FontSize="12" Foreground="{Binding MutedBrush, Source={StaticResource Theme}}" Margin="0,0,0,4"/>
+            <TextBox x:Name="txtPreview" Style="{StaticResource ModernTextBox}" Height="66" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" FontFamily="Consolas" FontSize="11.5" Background="{Binding PreviewBgBrush, Source={StaticResource Theme}}" Foreground="{Binding PreviewFgBrush, Source={StaticResource Theme}}"/>
+        </StackPanel>
+
+        <!-- BOTTOM STATUS FOOTER & ACTIONS -->
+        <Border Grid.Row="3" Background="{Binding SurfaceBrush, Source={StaticResource Theme}}" BorderBrush="{Binding BorderBrush, Source={StaticResource Theme}}" BorderThickness="0,1,0,0" Padding="20,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <Ellipse x:Name="statusDot" Grid.Column="0" Width="8" Height="8" Fill="#9CA3AF" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                <TextBlock x:Name="lblStatus" Grid.Column="1" Text="Select a PowerShell script to begin." Foreground="{Binding MutedBrush, Source={StaticResource Theme}}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0"/>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <Button x:Name="btnCreate" Content="Create Shortcut" Style="{StaticResource PrimaryButton}" IsEnabled="False" Width="138" Margin="0,0,8,0"/>
+                    <Button x:Name="btnClose" Content="Close" Style="{StaticResource SecondaryButton}" Width="82"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
+"@
+
+[xml]$xmlDoc = $mainXaml
+$window = [System.Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader($xmlDoc)))
+$themeMgr = $window.Resources['Theme']
+
+$rbThemeAuto     = $window.FindName('rbThemeAuto')
+$rbThemeDark     = $window.FindName('rbThemeDark')
+$rbThemeLight    = $window.FindName('rbThemeLight')
+$txtScriptPath   = $window.FindName('txtScriptPath')
+$btnBrowse       = $window.FindName('btnBrowse')
+$txtShortcutName = $window.FindName('txtShortcutName')
+$imgIcon         = $window.FindName('imgIcon')
+$txtIconPath     = $window.FindName('txtIconPath')
+$btnPickIconGrid = $window.FindName('btnPickIconGrid')
+$btnBrowseIcon   = $window.FindName('btnBrowseIcon')
+$btnResetIcon    = $window.FindName('btnResetIcon')
+$cmbMode         = $window.FindName('cmbMode')
+$lblModeStatus   = $window.FindName('lblModeStatus')
+$chkRunAs        = $window.FindName('chkRunAs')
+$cmbWindow       = $window.FindName('cmbWindow')
+$chkNoExit       = $window.FindName('chkNoExit')
+$chkBypass       = $window.FindName('chkBypass')
+$txtArgs         = $window.FindName('txtArgs')
+$txtPreview      = $window.FindName('txtPreview')
+$statusDot       = $window.FindName('statusDot')
+$lblStatus       = $window.FindName('lblStatus')
+$btnCreate       = $window.FindName('btnCreate')
+$btnClose        = $window.FindName('btnClose')
+
+# ==============================================================================
+# 6. INITIALIZATION, THEME ENGINE & SHORTCUT LOGIC
+# ==============================================================================
 $ps5ExePath  = Join-Path -Path $env:SystemRoot -ChildPath 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $ps5IconSpec = "$ps5ExePath,0"
-$winShellDll = Join-Path -Path $env:SystemRoot -ChildPath 'System32\shell32.dll'
 $desktopPath = [Environment]::GetFolderPath('Desktop')
 
-# Detect Windows App Theme (0 = Dark Mode, 1 = Light Mode)
-function Get-SystemDarkMode {
-    try {
-        $val = (Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name 'AppsUseLightTheme' -ErrorAction Stop).AppsUseLightTheme
-        return ($val -eq 0)
-    } catch {
-        return $true
-    }
-}
+$script:CurrentThemeMode = $Theme
+$script:StatusKind       = 'Neutral'
+$script:IsInitializing   = $true
 
-$script:IsDarkMode = Get-SystemDarkMode
-$script:StatusKind = 'Neutral'
-
-$script:Themes = @{
-    Dark = @{
-        FormBg       = [System.Drawing.Color]::FromArgb(15, 23, 42)
-        HeaderBg     = [System.Drawing.Color]::FromArgb(9, 14, 26)
-        Accent       = [System.Drawing.Color]::FromArgb(56, 189, 248)
-        PrimaryBtn   = [System.Drawing.Color]::FromArgb(2, 132, 199)
-        SecBtnBg     = [System.Drawing.Color]::FromArgb(30, 41, 59)
-        SecBtnBorder = [System.Drawing.Color]::FromArgb(71, 85, 105)
-        InputBg      = [System.Drawing.Color]::FromArgb(30, 41, 59)
-        PreviewBg    = [System.Drawing.Color]::FromArgb(22, 32, 50)
-        PreviewFg    = [System.Drawing.Color]::FromArgb(186, 230, 253)
-        TextPrimary  = [System.Drawing.Color]::FromArgb(241, 245, 249)
-        TextMuted    = [System.Drawing.Color]::FromArgb(148, 163, 184)
-        GroupTitle   = [System.Drawing.Color]::FromArgb(56, 189, 248)
-        Border       = [System.Drawing.Color]::FromArgb(51, 65, 85)
-        SuccessText  = [System.Drawing.Color]::FromArgb(74, 222, 128)
-        WarningText  = [System.Drawing.Color]::FromArgb(250, 204, 21)
-        ErrorText    = [System.Drawing.Color]::FromArgb(248, 113, 113)
-    }
-    Light = @{
-        FormBg       = [System.Drawing.Color]::FromArgb(248, 250, 252)
-        HeaderBg     = [System.Drawing.Color]::FromArgb(15, 23, 42)
-        Accent       = [System.Drawing.Color]::FromArgb(56, 189, 248)
-        PrimaryBtn   = [System.Drawing.Color]::FromArgb(2, 132, 199)
-        SecBtnBg     = [System.Drawing.Color]::FromArgb(226, 232, 240)
-        SecBtnBorder = [System.Drawing.Color]::FromArgb(148, 163, 184)
-        InputBg      = [System.Drawing.Color]::White
-        PreviewBg    = [System.Drawing.Color]::FromArgb(241, 245, 249)
-        PreviewFg    = [System.Drawing.Color]::FromArgb(51, 65, 85)
-        TextPrimary  = [System.Drawing.Color]::FromArgb(15, 23, 42)
-        TextMuted    = [System.Drawing.Color]::FromArgb(100, 116, 139)
-        GroupTitle   = [System.Drawing.Color]::FromArgb(2, 132, 199)
-        Border       = [System.Drawing.Color]::FromArgb(203, 213, 225)
-        SuccessText  = [System.Drawing.Color]::FromArgb(22, 163, 74)
-        WarningText  = [System.Drawing.Color]::FromArgb(180, 120, 10)
-        ErrorText    = [System.Drawing.Color]::FromArgb(220, 38, 38)
-    }
-}
-
-# =======================================================================
-# MAIN FORM & RESPONSIVE 3-ZONE LAYOUT
-# =======================================================================
-$fontUi = New-Object System.Drawing.Font('Segoe UI', 9.5)
-$cmbItemHeight = [Math]::Max(19, [System.Windows.Forms.TextRenderer]::MeasureText('Ag', $fontUi).Height + 2)
-
-$form = New-Object System.Windows.Forms.Form
-$form.SuspendLayout()
-$form.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
-$form.AutoScaleMode       = [System.Windows.Forms.AutoScaleMode]::Dpi
-$form.Font                = $fontUi
-$form.Text                = 'PowerShell Desktop Shortcut Creator (Administrator)'
-$form.Size                = New-Object System.Drawing.Size(610, 638)
-$form.MinimumSize         = New-Object System.Drawing.Size(460, 400)
-$form.StartPosition       = 'CenterScreen'
-$form.FormBorderStyle     = 'Sizable'
-$form.MaximizeBox         = $false
-
-# --- Top Header Banner ---
-$headerPanel = New-Object System.Windows.Forms.Panel
-$headerPanel.Dock   = 'Top'
-$headerPanel.Height = 64
-
-$accentBar = New-Object System.Windows.Forms.Panel
-$accentBar.Dock   = 'Bottom'
-$accentBar.Height = 3
-$headerPanel.Controls.Add($accentBar)
-
-$headerRight = New-Object System.Windows.Forms.Panel
-$headerRight.Dock    = 'Right'
-$headerRight.Width   = 118
-$headerRight.Padding = New-Object System.Windows.Forms.Padding(6, 16, 16, 16)
-$headerPanel.Controls.Add($headerRight)
-
-$btnTheme = New-Object System.Windows.Forms.Button -Property @{
-    Text      = 'Light Mode'
-    Dock      = 'Fill'
-    Font      = New-Object System.Drawing.Font('Segoe UI', 8.5)
-    FlatStyle = 'Flat'
-    Cursor    = [System.Windows.Forms.Cursors]::Hand
-}
-$btnTheme.FlatAppearance.BorderSize = 1
-$headerRight.Controls.Add($btnTheme)
-
-$headerLeft = New-Object System.Windows.Forms.Panel
-$headerLeft.Dock    = 'Fill'
-$headerLeft.Padding = New-Object System.Windows.Forms.Padding(18, 9, 6, 4)
-$headerPanel.Controls.Add($headerLeft)
-
-$lblSubtitle = New-Object System.Windows.Forms.Label -Property @{
-    Text      = 'Browse to a .ps1 file, pick an icon, and configure how PowerShell runs it.'
-    Dock      = 'Top'
-    ForeColor = [System.Drawing.Color]::FromArgb(148, 163, 184)
-    Font      = New-Object System.Drawing.Font('Segoe UI', 8.75)
-    AutoSize  = $true
-}
-$headerLeft.Controls.Add($lblSubtitle)
-
-$lblTitle = New-Object System.Windows.Forms.Label -Property @{
-    Text      = 'PowerShell Desktop Shortcut Creator'
-    Dock      = 'Top'
-    ForeColor = [System.Drawing.Color]::FromArgb(248, 250, 252)
-    Font      = New-Object System.Drawing.Font('Segoe UI Semibold', 12)
-    AutoSize  = $true
-}
-$headerLeft.Controls.Add($lblTitle)
-$lblSubtitle.BringToFront()
-
-$accentBar.SendToBack()
-$headerLeft.BringToFront()
-$form.Controls.Add($headerPanel)
-
-# --- Bottom Status & Action Buttons Bar ---
-$pnlBottom = New-Object System.Windows.Forms.TableLayoutPanel
-$pnlBottom.Dock         = 'Bottom'
-$pnlBottom.AutoSize     = $true
-$pnlBottom.AutoSizeMode = 'GrowAndShrink'
-$pnlBottom.ColumnCount  = 2
-$pnlBottom.RowCount     = 1
-$pnlBottom.Padding      = New-Object System.Windows.Forms.Padding(16, 6, 16, 10)
-[void]$pnlBottom.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::Percent, 100)))
-[void]$pnlBottom.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::AutoSize)))
-[void]$pnlBottom.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::AutoSize)))
-$form.Controls.Add($pnlBottom)
-
-$lblStatus = New-Object System.Windows.Forms.Label
-$lblStatus.Text      = 'Select a PowerShell script to begin.'
-$lblStatus.Dock      = 'Fill'
-$lblStatus.TextAlign = 'MiddleLeft'
-$lblStatus.Margin    = New-Object System.Windows.Forms.Padding(0, 2, 8, 2)
-$pnlBottom.Controls.Add($lblStatus, 0, 0)
-
-$flpBottomBtns = New-Object System.Windows.Forms.FlowLayoutPanel
-$flpBottomBtns.Dock         = 'Right'
-$flpBottomBtns.AutoSize     = $true
-$flpBottomBtns.AutoSizeMode = 'GrowAndShrink'
-$flpBottomBtns.WrapContents = $false
-$flpBottomBtns.Margin       = New-Object System.Windows.Forms.Padding(0)
-$pnlBottom.Controls.Add($flpBottomBtns, 1, 0)
-
-$btnCreate = New-Object System.Windows.Forms.Button -Property @{
-    Text      = 'Create Shortcut'
-    Size      = New-Object System.Drawing.Size(124, 32)
-    Enabled   = $false
-    ForeColor = [System.Drawing.Color]::White
-    FlatStyle = 'Flat'
-    Cursor    = [System.Windows.Forms.Cursors]::Hand
-    Margin    = New-Object System.Windows.Forms.Padding(0, 0, 8, 0)
-}
-$btnCreate.FlatAppearance.BorderSize = 0
-$flpBottomBtns.Controls.Add($btnCreate)
-
-$btnClose = New-Object System.Windows.Forms.Button -Property @{
-    Text      = 'Close'
-    Size      = New-Object System.Drawing.Size(76, 32)
-    FlatStyle = 'Flat'
-    Cursor    = [System.Windows.Forms.Cursors]::Hand
-    Margin    = New-Object System.Windows.Forms.Padding(0)
-}
-$btnClose.FlatAppearance.BorderSize = 1
-$flpBottomBtns.Controls.Add($btnClose)
-
-# --- Pinned Command Preview Scroll Box ---
-$pnlPreview = New-Object System.Windows.Forms.Panel
-$pnlPreview.Dock    = 'Bottom'
-$pnlPreview.Height  = 74
-$pnlPreview.Padding = New-Object System.Windows.Forms.Padding(16, 4, 16, 4)
-$form.Controls.Add($pnlPreview)
-
-$txtPreview = New-Object System.Windows.Forms.TextBox -Property @{
-    Dock        = 'Fill'
-    Multiline   = $true
-    ReadOnly    = $true
-    ScrollBars  = 'Vertical'
-    BorderStyle = 'FixedSingle'
-    Font        = New-Object System.Drawing.Font('Consolas', 8.5)
-}
-$pnlPreview.Controls.Add($txtPreview)
-
-$lblPreview = New-Object System.Windows.Forms.Label -Property @{
-    Text     = 'Shortcut Target Command Preview:'
-    Dock     = 'Top'
-    AutoSize = $true
-    Padding  = New-Object System.Windows.Forms.Padding(0, 0, 0, 3)
-}
-$pnlPreview.Controls.Add($lblPreview)
-$txtPreview.BringToFront()
-
-# --- Scrollable Middle Body (Inputs & Launch Options) ---
-$pnlScroll = New-Object System.Windows.Forms.Panel
-$pnlScroll.Dock       = 'Fill'
-$pnlScroll.AutoScroll = $true
-$pnlScroll.Padding    = New-Object System.Windows.Forms.Padding(16, 10, 16, 4)
-$form.Controls.Add($pnlScroll)
-
-# Enforce exact dock order: Header (Top), Bottom (Bottom), Preview (above Bottom), Scroll (Fill)
-$headerPanel.BringToFront()
-$pnlBottom.BringToFront()
-$pnlPreview.BringToFront()
-$pnlScroll.BringToFront()
-
-$tlpMain = New-Object System.Windows.Forms.TableLayoutPanel
-$tlpMain.Dock         = 'Top'
-$tlpMain.AutoSize     = $true
-$tlpMain.AutoSizeMode = 'GrowAndShrink'
-$tlpMain.ColumnCount  = 1
-[void]$tlpMain.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::Percent, 100)))
-$pnlScroll.Controls.Add($tlpMain)
-
-$pnlScroll.Add_SizeChanged({
-    $avail = [Math]::Max(200, $pnlScroll.ClientSize.Width - $pnlScroll.Padding.Horizontal)
-    $tlpMain.MaximumSize = New-Object System.Drawing.Size($avail, 0)
-})
-
-# 1. Target Script Selection
-$lblScript = New-Object System.Windows.Forms.Label -Property @{
-    Text     = 'PowerShell Script (.ps1):'
-    AutoSize = $true
-    Margin   = New-Object System.Windows.Forms.Padding(0, 0, 0, 2)
-}
-$tlpMain.Controls.Add($lblScript)
-
-$tlpScript = New-Object System.Windows.Forms.TableLayoutPanel
-$tlpScript.Dock         = 'Top'
-$tlpScript.AutoSize     = $true
-$tlpScript.AutoSizeMode = 'GrowAndShrink'
-$tlpScript.ColumnCount  = 2
-$tlpScript.Margin       = New-Object System.Windows.Forms.Padding(0, 0, 0, 6)
-[void]$tlpScript.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::Percent, 100)))
-[void]$tlpScript.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::AutoSize)))
-$tlpMain.Controls.Add($tlpScript)
-
-$txtScriptPath = New-Object System.Windows.Forms.TextBox -Property @{
-    Dock        = 'Fill'
-    BorderStyle = 'FixedSingle'
-    Margin      = New-Object System.Windows.Forms.Padding(0, 1, 8, 1)
-}
-$tlpScript.Controls.Add($txtScriptPath, 0, 0)
-
-$btnBrowse = New-Object System.Windows.Forms.Button -Property @{
-    Text      = 'Browse...'
-    Size      = New-Object System.Drawing.Size(88, 26)
-    FlatStyle = 'Flat'
-    Cursor    = [System.Windows.Forms.Cursors]::Hand
-    Margin    = New-Object System.Windows.Forms.Padding(0)
-}
-$btnBrowse.FlatAppearance.BorderSize = 1
-$tlpScript.Controls.Add($btnBrowse, 1, 0)
-
-# 2. Shortcut Name
-$lblName = New-Object System.Windows.Forms.Label -Property @{
-    Text     = 'Desktop Shortcut Name:'
-    AutoSize = $true
-    Margin   = New-Object System.Windows.Forms.Padding(0, 0, 0, 2)
-}
-$tlpMain.Controls.Add($lblName)
-
-$txtShortcutName = New-Object System.Windows.Forms.TextBox -Property @{
-    Dock        = 'Top'
-    BorderStyle = 'FixedSingle'
-    Margin      = New-Object System.Windows.Forms.Padding(0, 0, 0, 6)
-}
-$tlpMain.Controls.Add($txtShortcutName)
-
-# 3. Custom Icon Picker & Live Preview
-$lblIcon = New-Object System.Windows.Forms.Label -Property @{
-    Text     = 'Shortcut Icon (.ico, .exe, .dll):'
-    AutoSize = $true
-    Margin   = New-Object System.Windows.Forms.Padding(0, 0, 0, 2)
-}
-$tlpMain.Controls.Add($lblIcon)
-
-$tlpIcon = New-Object System.Windows.Forms.TableLayoutPanel
-$tlpIcon.Dock         = 'Top'
-$tlpIcon.AutoSize     = $true
-$tlpIcon.AutoSizeMode = 'GrowAndShrink'
-$tlpIcon.ColumnCount  = 3
-$tlpIcon.Margin       = New-Object System.Windows.Forms.Padding(0, 0, 0, 8)
-[void]$tlpIcon.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::AutoSize)))
-[void]$tlpIcon.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::Percent, 100)))
-[void]$tlpIcon.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::AutoSize)))
-$tlpMain.Controls.Add($tlpIcon)
-
-$pnlIconBox = New-Object System.Windows.Forms.Panel -Property @{
-    Size        = New-Object System.Drawing.Size(42, 42)
-    BorderStyle = 'FixedSingle'
-    Margin      = New-Object System.Windows.Forms.Padding(0, 0, 8, 0)
-}
-$tlpIcon.Controls.Add($pnlIconBox, 0, 0)
-
-$picIcon = New-Object System.Windows.Forms.PictureBox -Property @{
-    Location = New-Object System.Drawing.Point(4, 4)
-    Size     = New-Object System.Drawing.Size(32, 32)
-    SizeMode = 'Zoom'
-}
-$pnlIconBox.Controls.Add($picIcon)
-
-$txtIconPath = New-Object System.Windows.Forms.TextBox -Property @{
-    Dock        = 'Fill'
-    Text        = $ps5IconSpec
-    BorderStyle = 'FixedSingle'
-    Margin      = New-Object System.Windows.Forms.Padding(0, 9, 8, 8)
-}
-$tlpIcon.Controls.Add($txtIconPath, 1, 0)
-
-$flpIconBtns = New-Object System.Windows.Forms.FlowLayoutPanel
-$flpIconBtns.AutoSize     = $true
-$flpIconBtns.AutoSizeMode = 'GrowAndShrink'
-$flpIconBtns.WrapContents = $false
-$flpIconBtns.Margin       = New-Object System.Windows.Forms.Padding(0, 7, 0, 0)
-$tlpIcon.Controls.Add($flpIconBtns, 2, 0)
-
-$btnBrowseIcon = New-Object System.Windows.Forms.Button -Property @{
-    Text      = 'Choose Icon...'
-    Size      = New-Object System.Drawing.Size(98, 27)
-    FlatStyle = 'Flat'
-    Cursor    = [System.Windows.Forms.Cursors]::Hand
-    Margin    = New-Object System.Windows.Forms.Padding(0, 0, 4, 0)
-}
-$btnBrowseIcon.FlatAppearance.BorderSize = 1
-$flpIconBtns.Controls.Add($btnBrowseIcon)
-
-$btnWinIcon = New-Object System.Windows.Forms.Button -Property @{
-    Text      = 'Windows Icons...'
-    Size      = New-Object System.Drawing.Size(110, 27)
-    FlatStyle = 'Flat'
-    Cursor    = [System.Windows.Forms.Cursors]::Hand
-    Margin    = New-Object System.Windows.Forms.Padding(0, 0, 4, 0)
-}
-$btnWinIcon.FlatAppearance.BorderSize = 1
-$flpIconBtns.Controls.Add($btnWinIcon)
-
-$btnResetIcon = New-Object System.Windows.Forms.Button -Property @{
-    Text      = 'Reset'
-    Size      = New-Object System.Drawing.Size(56, 27)
-    FlatStyle = 'Flat'
-    Cursor    = [System.Windows.Forms.Cursors]::Hand
-    Margin    = New-Object System.Windows.Forms.Padding(0)
-}
-$btnResetIcon.FlatAppearance.BorderSize = 1
-$flpIconBtns.Controls.Add($btnResetIcon)
-
-# 4. Execution Options Group (Custom-painted for clean dark borders)
-$grpOptions = New-Object System.Windows.Forms.GroupBox -Property @{
-    Text         = 'PowerShell Launch Options'
-    Dock         = 'Top'
-    AutoSize     = $true
-    AutoSizeMode = 'GrowAndShrink'
-    Padding      = New-Object System.Windows.Forms.Padding(12, 20, 12, 8)
-    Margin       = New-Object System.Windows.Forms.Padding(0, 0, 0, 2)
-}
-$tlpMain.Controls.Add($grpOptions)
-
-$grpOptions.Add_Paint({
-    param($sender, $e)
-    $t = if ($script:IsDarkMode) { $script:Themes.Dark } else { $script:Themes.Light }
-    $e.Graphics.Clear($sender.BackColor)
-    $textSize = $e.Graphics.MeasureString($sender.Text, $sender.Font)
-    $topOffset = [int]($textSize.Height / 2)
-    $borderRect = New-Object System.Drawing.Rectangle(0, $topOffset, ($sender.Width - 1), ($sender.Height - $topOffset - 1))
-
-    $pen = New-Object System.Drawing.Pen($t.Border)
-    $e.Graphics.DrawRectangle($pen, $borderRect)
-    $pen.Dispose()
-
-    $textRect = New-Object System.Drawing.Rectangle(10, 0, ([int]$textSize.Width + 6), ([int]$textSize.Height + 2))
-    $bgBrush = New-Object System.Drawing.SolidBrush($sender.BackColor)
-    $e.Graphics.FillRectangle($bgBrush, $textRect)
-    $bgBrush.Dispose()
-
-    $fgBrush = New-Object System.Drawing.SolidBrush($t.GroupTitle)
-    $e.Graphics.DrawString($sender.Text, $sender.Font, $fgBrush, 12, 0)
-    $fgBrush.Dispose()
-})
-
-$tlpOpts = New-Object System.Windows.Forms.TableLayoutPanel
-$tlpOpts.Dock         = 'Top'
-$tlpOpts.AutoSize     = $true
-$tlpOpts.AutoSizeMode = 'GrowAndShrink'
-$tlpOpts.ColumnCount  = 1
-[void]$tlpOpts.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::Percent, 100)))
-$grpOptions.Controls.Add($tlpOpts)
-
-$flpModeRow = New-Object System.Windows.Forms.FlowLayoutPanel
-$flpModeRow.Dock         = 'Top'
-$flpModeRow.AutoSize     = $true
-$flpModeRow.AutoSizeMode = 'GrowAndShrink'
-$flpModeRow.WrapContents = $true
-$flpModeRow.Margin       = New-Object System.Windows.Forms.Padding(0, 0, 0, 4)
-$tlpOpts.Controls.Add($flpModeRow)
-
-$lblMode = New-Object System.Windows.Forms.Label -Property @{
-    Text     = 'PowerShell Mode:'
-    AutoSize = $true
-    Margin   = New-Object System.Windows.Forms.Padding(0, 5, 8, 2)
-}
-$flpModeRow.Controls.Add($lblMode)
-
-$cmbMode = New-Object System.Windows.Forms.ComboBox
-$cmbMode.Width         = 212
-$cmbMode.DropDownStyle = 'DropDownList'
-$cmbMode.DrawMode      = 'OwnerDrawFixed'
-$cmbMode.FlatStyle     = 'Flat'
-$cmbMode.ItemHeight    = $cmbItemHeight
-$cmbMode.Margin        = New-Object System.Windows.Forms.Padding(0, 1, 10, 2)
-[void]$cmbMode.Items.AddRange(@('PowerShell 5.1 (powershell.exe)', 'PowerShell 7.x (pwsh.exe)'))
+foreach ($m in @('PowerShell 5.1 (powershell.exe)', 'PowerShell 7.x (pwsh.exe)')) { [void]$cmbMode.Items.Add($m) }
 $cmbMode.SelectedIndex = if (-not $isPS51 -and $null -ne (Get-Pwsh7Info)) { 1 } else { 0 }
-$flpModeRow.Controls.Add($cmbMode)
 
-$lblModeStatus = New-Object System.Windows.Forms.Label -Property @{
-    Text     = ''
-    AutoSize = $true
-    Margin   = New-Object System.Windows.Forms.Padding(0, 5, 0, 2)
-}
-$flpModeRow.Controls.Add($lblModeStatus)
-
-$flpRunAsRow = New-Object System.Windows.Forms.FlowLayoutPanel
-$flpRunAsRow.Dock         = 'Top'
-$flpRunAsRow.AutoSize     = $true
-$flpRunAsRow.AutoSizeMode = 'GrowAndShrink'
-$flpRunAsRow.WrapContents = $true
-$flpRunAsRow.Margin       = New-Object System.Windows.Forms.Padding(0, 0, 0, 2)
-$tlpOpts.Controls.Add($flpRunAsRow)
-
-$chkRunAs = New-Object System.Windows.Forms.CheckBox -Property @{
-    Text     = 'Run as Administrator (UAC prompt on launch)'
-    AutoSize = $true
-    Margin   = New-Object System.Windows.Forms.Padding(0, 4, 14, 2)
-}
-$flpRunAsRow.Controls.Add($chkRunAs)
-
-$lblWindow = New-Object System.Windows.Forms.Label -Property @{
-    Text     = 'Window:'
-    AutoSize = $true
-    Margin   = New-Object System.Windows.Forms.Padding(0, 5, 6, 2)
-}
-$flpRunAsRow.Controls.Add($lblWindow)
-
-$cmbWindow = New-Object System.Windows.Forms.ComboBox
-$cmbWindow.Width         = 108
-$cmbWindow.DropDownStyle = 'DropDownList'
-$cmbWindow.DrawMode      = 'OwnerDrawFixed'
-$cmbWindow.FlatStyle     = 'Flat'
-$cmbWindow.ItemHeight    = $cmbItemHeight
-$cmbWindow.Margin        = New-Object System.Windows.Forms.Padding(0, 1, 0, 2)
-[void]$cmbWindow.Items.AddRange(@('Normal', 'Minimized', 'Maximized', 'Hidden'))
+foreach ($w in @('Normal', 'Minimized', 'Maximized', 'Hidden')) { [void]$cmbWindow.Items.Add($w) }
 $cmbWindow.SelectedIndex = 0
-$flpRunAsRow.Controls.Add($cmbWindow)
+$txtIconPath.Text = $ps5IconSpec
 
-$drawComboItem = {
-    param($sender, $e)
-    if ($e.Index -lt 0) { return }
-    $t = if ($script:IsDarkMode) { $script:Themes.Dark } else { $script:Themes.Light }
-    $isSelected = ($e.State -band [System.Windows.Forms.DrawItemState]::Selected) -eq [System.Windows.Forms.DrawItemState]::Selected
-    $bgColor = if ($isSelected) { $t.PrimaryBtn } else { $t.InputBg }
-    $fgColor = if ($isSelected) { [System.Drawing.Color]::White } else { $t.TextPrimary }
-
-    $bgBrush = New-Object System.Drawing.SolidBrush($bgColor)
-    $fgBrush = New-Object System.Drawing.SolidBrush($fgColor)
-    $e.Graphics.FillRectangle($bgBrush, $e.Bounds)
-    $yPos = [Math]::Max(1, [int](($e.Bounds.Height - $sender.Font.Height) / 2))
-    $e.Graphics.DrawString($sender.Items[$e.Index].ToString(), $sender.Font, $fgBrush, ($e.Bounds.X + 4), ($e.Bounds.Y + $yPos))
-    $bgBrush.Dispose()
-    $fgBrush.Dispose()
+switch ($Theme) {
+    'Dark'  { $rbThemeDark.IsChecked  = $true }
+    'Light' { $rbThemeLight.IsChecked = $true }
+    default { $rbThemeAuto.IsChecked  = $true }
 }
 
-$cmbMode.Add_DrawItem($drawComboItem)
-$cmbWindow.Add_DrawItem($drawComboItem)
-
-$chkNoExit = New-Object System.Windows.Forms.CheckBox -Property @{
-    Text     = 'Keep PowerShell window open after script finishes (-NoExit)'
-    AutoSize = $true
-    Margin   = New-Object System.Windows.Forms.Padding(0, 1, 0, 2)
-}
-$tlpOpts.Controls.Add($chkNoExit)
-
-$chkBypass = New-Object System.Windows.Forms.CheckBox -Property @{
-    Text     = 'Bypass Execution Policy (-ExecutionPolicy Bypass)'
-    Checked  = $true
-    AutoSize = $true
-    Margin   = New-Object System.Windows.Forms.Padding(0, 1, 0, 4)
-}
-$tlpOpts.Controls.Add($chkBypass)
-
-$tlpArgs = New-Object System.Windows.Forms.TableLayoutPanel
-$tlpArgs.Dock         = 'Top'
-$tlpArgs.AutoSize     = $true
-$tlpArgs.AutoSizeMode = 'GrowAndShrink'
-$tlpArgs.ColumnCount  = 2
-$tlpArgs.Margin       = New-Object System.Windows.Forms.Padding(0)
-[void]$tlpArgs.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::AutoSize)))
-[void]$tlpArgs.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::Percent, 100)))
-$tlpOpts.Controls.Add($tlpArgs)
-
-$lblArgs = New-Object System.Windows.Forms.Label -Property @{
-    Text     = 'Script Arguments (optional):'
-    AutoSize = $true
-    Margin   = New-Object System.Windows.Forms.Padding(0, 4, 8, 2)
-}
-$tlpArgs.Controls.Add($lblArgs, 0, 0)
-
-$txtArgs = New-Object System.Windows.Forms.TextBox -Property @{
-    Dock        = 'Fill'
-    BorderStyle = 'FixedSingle'
-    Margin      = New-Object System.Windows.Forms.Padding(0, 1, 0, 1)
-}
-$tlpArgs.Controls.Add($txtArgs, 1, 0)
-
-$form.ResumeLayout($false)
-$form.PerformLayout()
-
-$form.Add_Load({
-    $wa   = [System.Windows.Forms.Screen]::FromControl($form).WorkingArea
-    $maxW = [Math]::Max(420, $wa.Width - 20)
-    $maxH = [Math]::Max(340, $wa.Height - 20)
-
-    $form.PerformLayout()
-    $availW = [Math]::Max(200, $pnlScroll.ClientSize.Width - $pnlScroll.Padding.Horizontal)
-    $tlpMain.MaximumSize = New-Object System.Drawing.Size($availW, 0)
-    $form.PerformLayout()
-
-    $needScrollH = $tlpMain.Height + $pnlScroll.Padding.Vertical
-    $overflow    = $needScrollH - $pnlScroll.ClientSize.Height
-    $targetH     = if ($overflow -gt 0) { $form.Height + $overflow + 6 } else { $form.Height }
-
-    $form.MinimumSize = New-Object System.Drawing.Size(
-        [Math]::Min($form.MinimumSize.Width, $maxW),
-        [Math]::Min($form.MinimumSize.Height, $maxH)
-    )
-    $form.Size = New-Object System.Drawing.Size(
-        [Math]::Min($form.Width, $maxW),
-        [Math]::Min($targetH, $maxH)
-    )
-})
-
-# =======================================================================
-# THEME ENGINE & SHORTCUT LOGIC
-# =======================================================================
 $getDefaultIconForMode = {
     if ($cmbMode.SelectedIndex -eq 1) {
         $info = Get-Pwsh7Info
@@ -929,19 +1163,16 @@ $resolveIcon = {
 
 $refreshIcon = {
     $parsed = & $resolveIcon $txtIconPath.Text
-    $bmp = [Win32ShellHelper]::GetIconBitmap($parsed.File, $parsed.Index)
-    $old = $picIcon.Image
-    $picIcon.Image = $bmp
-    if ($null -ne $old) { $old.Dispose() }
+    $imgIcon.Source = [PSDeskCreator.NativeMethods]::ExtractIndexedIcon($parsed.File, $parsed.Index, 32)
 }
 
 $buildArgs = {
     $parts = New-Object System.Collections.Generic.List[string]
     $parts.Add('-NoProfile')
     if ($cmbMode.SelectedIndex -eq 0) { $parts.Add('-STA') }
-    if ($chkBypass.Checked) { $parts.Add('-ExecutionPolicy Bypass') }
-    if ($cmbWindow.SelectedItem -eq 'Hidden') { $parts.Add('-WindowStyle Hidden') }
-    if ($chkNoExit.Checked) { $parts.Add('-NoExit') }
+    if ([bool]$chkBypass.IsChecked) { $parts.Add('-ExecutionPolicy Bypass') }
+    if ([string]$cmbWindow.SelectedItem -eq 'Hidden') { $parts.Add('-WindowStyle Hidden') }
+    if ([bool]$chkNoExit.IsChecked) { $parts.Add('-NoExit') }
     $target = $txtScriptPath.Text.Trim()
     if (-not [string]::IsNullOrWhiteSpace($target)) { $parts.Add("-File `"$target`"") }
     if (-not [string]::IsNullOrWhiteSpace($txtArgs.Text)) { $parts.Add($txtArgs.Text.Trim()) }
@@ -949,20 +1180,19 @@ $buildArgs = {
 }
 
 $refreshModeStatus = {
-    $t = if ($script:IsDarkMode) { $script:Themes.Dark } else { $script:Themes.Light }
     if ($cmbMode.SelectedIndex -eq 0) {
-        $lblModeStatus.ForeColor = $t.TextMuted
-        $lblModeStatus.Text      = 'Built-in (Windows)'
+        $lblModeStatus.Foreground = $themeMgr.MutedBrush
+        $lblModeStatus.Text       = 'Built-in (Windows)'
     }
     else {
         $info = Get-Pwsh7Info
         if ($null -ne $info) {
-            $lblModeStatus.ForeColor = $t.SuccessText
-            $lblModeStatus.Text      = 'Installed (Ready)'
+            $lblModeStatus.Foreground = $themeMgr.SuccessBrush
+            $lblModeStatus.Text       = 'Installed (Ready)'
         }
         else {
-            $lblModeStatus.ForeColor = $t.WarningText
-            $lblModeStatus.Text      = 'Not installed'
+            $lblModeStatus.Foreground = $themeMgr.WarningBrush
+            $lblModeStatus.Text       = 'Not installed'
         }
     }
 }
@@ -970,7 +1200,7 @@ $refreshModeStatus = {
 $refreshState = {
     $path = $txtScriptPath.Text.Trim()
     $valid = (-not [string]::IsNullOrWhiteSpace($path)) -and (Test-Path -LiteralPath $path -PathType Leaf)
-    $btnCreate.Enabled = $valid
+    $btnCreate.IsEnabled = $valid
 
     $previewExe = if ($cmbMode.SelectedIndex -eq 1) {
         $info = Get-Pwsh7Info
@@ -982,75 +1212,32 @@ $refreshState = {
     $txtPreview.Text = if ($valid) { "`"$previewExe`" $(& $buildArgs)" } else { '' }
 }
 
-function Apply-StatusStyle {
-    $t = if ($script:IsDarkMode) { $script:Themes.Dark } else { $script:Themes.Light }
-    $lblStatus.ForeColor = switch ($script:StatusKind) {
-        'Success' { $t.SuccessText }
-        'Warning' { $t.WarningText }
-        'Error'   { $t.ErrorText }
-        default   { $t.TextMuted }
+function Set-Status {
+    param(
+        [Parameter(Mandatory)][string]$Message,
+        [ValidateSet('Neutral', 'Success', 'Warning', 'Error')][string]$Kind = 'Neutral'
+    )
+    $script:StatusKind = $Kind
+    $lblStatus.Text = $Message
+    $brush = switch ($Kind) {
+        'Success' { $themeMgr.SuccessBrush }
+        'Warning' { $themeMgr.WarningBrush }
+        'Error'   { $themeMgr.ErrorBrush }
+        default   { $themeMgr.MutedBrush }
     }
+    $lblStatus.Foreground = $brush
+    $statusDot.Fill       = $brush
 }
 
-function Apply-Theme {
-    $t = if ($script:IsDarkMode) { $script:Themes.Dark } else { $script:Themes.Light }
-
-    if ($form.IsHandleCreated) {
-        [Win32ShellHelper]::SetDarkTitleBar($form.Handle, $script:IsDarkMode)
+function Apply-ActiveTheme {
+    $useDark = Resolve-UseDarkMode -Mode $script:CurrentThemeMode
+    $themeMgr.Configure($useDark, $isAdmin)
+    $hwnd = (New-Object System.Windows.Interop.WindowInteropHelper($window)).Handle
+    if ($hwnd -ne [IntPtr]::Zero) {
+        [PSDeskCreator.NativeMethods]::ApplyWindowChromeAttributes($hwnd, $useDark)
     }
-
-    $form.BackColor        = $t.FormBg
-    $headerPanel.BackColor = $t.HeaderBg
-    $headerLeft.BackColor  = $t.HeaderBg
-    $headerRight.BackColor = $t.HeaderBg
-    $accentBar.BackColor   = $t.Accent
-
-    foreach ($pnl in @($pnlBottom, $flpBottomBtns, $pnlPreview, $pnlScroll, $tlpMain, $tlpScript, $tlpIcon, $flpIconBtns, $tlpOpts, $flpModeRow, $flpRunAsRow, $tlpArgs)) {
-        $pnl.BackColor = $t.FormBg
-    }
-
-    $btnTheme.Text      = if ($script:IsDarkMode) { 'Light Mode' } else { 'Dark Mode' }
-    $btnTheme.BackColor = [System.Drawing.Color]::FromArgb(30, 41, 59)
-    $btnTheme.ForeColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
-    $btnTheme.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(71, 85, 105)
-
-    foreach ($lbl in @($lblScript, $lblName, $lblIcon, $lblPreview, $lblMode, $lblWindow, $lblArgs)) {
-        $lbl.ForeColor = $t.TextPrimary
-    }
-
-    foreach ($chk in @($chkRunAs, $chkNoExit, $chkBypass)) {
-        $chk.ForeColor = $t.TextPrimary
-        $chk.BackColor = $t.FormBg
-    }
-
-    foreach ($tb in @($txtScriptPath, $txtShortcutName, $txtIconPath, $txtArgs)) {
-        $tb.BackColor = $t.InputBg
-        $tb.ForeColor = $t.TextPrimary
-    }
-
-    $pnlIconBox.BackColor = $t.InputBg
-    $txtPreview.BackColor = $t.PreviewBg
-    $txtPreview.ForeColor = $t.PreviewFg
-
-    foreach ($cmb in @($cmbMode, $cmbWindow)) {
-        $cmb.BackColor = $t.InputBg
-        $cmb.ForeColor = $t.TextPrimary
-        $cmb.Invalidate()
-    }
-
-    $btnCreate.BackColor  = $t.PrimaryBtn
-    $btnCreate.ForeColor  = [System.Drawing.Color]::White
-
-    foreach ($btn in @($btnBrowse, $btnBrowseIcon, $btnWinIcon, $btnResetIcon, $btnClose)) {
-        $btn.BackColor = $t.SecBtnBg
-        $btn.ForeColor = $t.TextPrimary
-        $btn.FlatAppearance.BorderColor = $t.SecBtnBorder
-    }
-
-    $grpOptions.BackColor = $t.FormBg
-    $grpOptions.Invalidate()
     & $refreshModeStatus
-    Apply-StatusStyle
+    Set-Status -Message $lblStatus.Text -Kind $script:StatusKind
 }
 
 $writeShortcutFile = {
@@ -1070,7 +1257,7 @@ $writeShortcutFile = {
         $lnk.Arguments        = (& $buildArgs)
         $lnk.WorkingDirectory = Split-Path -Path $ScriptFilePath -Parent
         $lnk.IconLocation     = $IconSpec
-        $lnk.WindowStyle      = switch ($cmbWindow.SelectedItem) {
+        $lnk.WindowStyle      = switch ([string]$cmbWindow.SelectedItem) {
             'Normal'    { 1 }
             'Minimized' { 7 }
             'Maximized' { 3 }
@@ -1081,15 +1268,11 @@ $writeShortcutFile = {
         $lnk.Save()
     }
     finally {
-        if ($null -ne $lnk) {
-            [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($lnk)
-        }
-        if ($null -ne $wsh) {
-            [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($wsh)
-        }
+        if ($null -ne $lnk) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($lnk) }
+        if ($null -ne $wsh) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($wsh) }
     }
 
-    if ($chkRunAs.Checked) {
+    if ([bool]$chkRunAs.IsChecked) {
         $bytes = [System.IO.File]::ReadAllBytes($ShortcutFilePath)
         $bytes[21] = $bytes[21] -bor 0x20
         [System.IO.File]::WriteAllBytes($ShortcutFilePath, $bytes)
@@ -1105,35 +1288,27 @@ $startPwsh7Install = {
         [string]$IconSpec
     )
 
-    $btnCreate.Enabled  = $false
-    $btnClose.Enabled   = $false
-    $btnBrowse.Enabled  = $false
-    $cmbMode.Enabled    = $false
-    $script:StatusKind  = 'Warning'
-    $lblStatus.Text     = 'Installing PowerShell 7.x... Please wait.'
-    Apply-StatusStyle
+    $btnCreate.IsEnabled = $false
+    $btnClose.IsEnabled  = $false
+    $btnBrowse.IsEnabled = $false
+    $cmbMode.IsEnabled   = $false
+    Set-Status -Message 'Installing PowerShell 7.x... Please wait.' -Kind 'Warning'
 
     $installWork = {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-        # 1. Try winget first when available
         $wingetCmd = Get-Command -Name 'winget.exe' -ErrorAction SilentlyContinue
         if ($null -ne $wingetCmd) {
             $wgArgs = 'install --id Microsoft.PowerShell --exact --source winget --accept-package-agreements --accept-source-agreements --silent'
             $proc = Start-Process -FilePath $wingetCmd.Source -ArgumentList $wgArgs -Wait -PassThru -WindowStyle Hidden
-            if ($proc.ExitCode -eq 0) {
-                return 'winget'
-            }
+            if ($proc.ExitCode -eq 0) { return 'winget' }
         }
 
-        # 2. Fallback: Download latest official PowerShell 7 MSI from GitHub and install
         $arch    = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'win-arm64.msi' } else { 'win-x64.msi' }
         $headers = @{ 'User-Agent' = 'PowerShell-Desktop-Shortcut-Creator' }
         $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/PowerShell/PowerShell/releases/latest' -Headers $headers -TimeoutSec 25 -ErrorAction Stop
         $asset   = $release.assets | Where-Object { $_.name -like "*$arch" } | Select-Object -First 1
-        if ($null -eq $asset) {
-            throw "No matching PowerShell 7 installer ($arch) was found on GitHub."
-        }
+        if ($null -eq $asset) { throw "No matching PowerShell 7 installer ($arch) was found on GitHub." }
 
         $msiPath = Join-Path -Path $env:TEMP -ChildPath $asset.name
         Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $msiPath -UseBasicParsing -TimeoutSec 120 -ErrorAction Stop
@@ -1158,33 +1333,28 @@ $startPwsh7Install = {
 
     Invoke-AsyncTask -Work $installWork -State $state -OnComplete {
         param($res, $err, $st)
-        if ($form.IsDisposed) { return }
+        if (-not $window.IsLoaded) { return }
 
-        $btnClose.Enabled  = $true
-        $btnBrowse.Enabled = $true
-        $cmbMode.Enabled   = $true
+        $btnClose.IsEnabled  = $true
+        $btnBrowse.IsEnabled = $true
+        $cmbMode.IsEnabled   = $true
         & $refreshState
 
         if ($err) {
             & $refreshModeStatus
-            $script:StatusKind = 'Error'
-            $lblStatus.Text = "Install failed: $err"
-            Apply-StatusStyle
-            [void][System.Windows.Forms.MessageBox]::Show($form, "PowerShell 7 installation failed:`n$err", 'Installation Error', 'OK', 'Error')
+            Set-Status -Message "Install failed: $err" -Kind 'Error'
+            [void][System.Windows.MessageBox]::Show($window, "PowerShell 7 installation failed:`n$err", 'Installation Error', 'OK', 'Error')
             return
         }
 
         $installedInfo = Get-Pwsh7Info
         if ($null -eq $installedInfo) {
             & $refreshModeStatus
-            $script:StatusKind = 'Error'
-            $lblStatus.Text = 'PowerShell 7 installed, but pwsh.exe was not found.'
-            Apply-StatusStyle
-            [void][System.Windows.Forms.MessageBox]::Show($form, 'PowerShell 7 finished installing, but pwsh.exe could not be located automatically. Click Create Shortcut again to retry.', 'Detection Needed', 'OK', 'Warning')
+            Set-Status -Message 'PowerShell 7 installed, but pwsh.exe was not found.' -Kind 'Error'
+            [void][System.Windows.MessageBox]::Show($window, 'PowerShell 7 finished installing, but pwsh.exe could not be located automatically. Click Create Shortcut again to retry.', 'Detection Needed', 'OK', 'Warning')
             return
         }
 
-        # Upgrade default PS 5.1 icon to the new PS 7 icon if user hadn't chosen a custom icon
         $finalIconSpec = $st.IconSpec
         if ([string]::IsNullOrWhiteSpace($finalIconSpec) -or ($finalIconSpec -ieq $ps5IconSpec)) {
             $finalIconSpec = "$($installedInfo.IconPath),0"
@@ -1197,29 +1367,36 @@ $startPwsh7Install = {
         if ($st.CreateAfterInstall) {
             try {
                 & $writeShortcutFile $installedInfo.ExePath $st.ShortcutPath $st.ScriptPath $finalIconSpec 'PowerShell 7.x'
-                $script:StatusKind = 'Success'
-                $lblStatus.Text = "Installed PowerShell 7.x and created '$($st.CleanName).lnk'."
-                Apply-StatusStyle
+                Set-Status -Message "Installed PowerShell 7.x and created '$($st.CleanName).lnk'." -Kind 'Success'
             }
             catch {
-                $script:StatusKind = 'Error'
-                $lblStatus.Text = "Installed PS 7, but shortcut failed: $($_.Exception.Message)"
-                Apply-StatusStyle
+                Set-Status -Message "Installed PS 7, but shortcut failed: $($_.Exception.Message)" -Kind 'Error'
             }
         }
         else {
-            $script:StatusKind = 'Success'
-            $lblStatus.Text = 'PowerShell 7.x installed. Ready to create shortcut.'
-            Apply-StatusStyle
+            Set-Status -Message 'PowerShell 7.x installed. Ready to create shortcut.' -Kind 'Success'
         }
     }
 }
 
-# =======================================================================
-# EVENT HANDLERS
-# =======================================================================
-$cmbMode.Add_SelectedIndexChanged({
-    $isPs7 = ($cmbMode.SelectedIndex -eq 1)
+# ==============================================================================
+# 7. EVENT HANDLERS
+# ==============================================================================
+$rbThemeAuto.Add_Checked({  if (-not $script:IsInitializing) { $script:CurrentThemeMode = 'Auto';  Apply-ActiveTheme } })
+$rbThemeDark.Add_Checked({  if (-not $script:IsInitializing) { $script:CurrentThemeMode = 'Dark';  Apply-ActiveTheme } })
+$rbThemeLight.Add_Checked({ if (-not $script:IsInitializing) { $script:CurrentThemeMode = 'Light'; Apply-ActiveTheme } })
+
+$prefHandler = [Microsoft.Win32.UserPreferenceChangedEventHandler]{
+    param($s, $e)
+    if ($script:CurrentThemeMode -eq 'Auto' -and $window.IsLoaded) {
+        $window.Dispatcher.Invoke([Action]{ Apply-ActiveTheme })
+    }
+}
+[Microsoft.Win32.SystemEvents]::add_UserPreferenceChanged($prefHandler)
+
+$cmbMode.Add_SelectionChanged({
+    if ($script:IsInitializing) { return }
+    $isPs7   = ($cmbMode.SelectedIndex -eq 1)
     $curIcon = $txtIconPath.Text.Trim()
 
     if ($isPs7) {
@@ -1232,8 +1409,8 @@ $cmbMode.Add_SelectedIndexChanged({
         else {
             & $refreshModeStatus
             & $refreshState
-            $askNow = [System.Windows.Forms.MessageBox]::Show(
-                $form,
+            $askNow = [System.Windows.MessageBox]::Show(
+                $window,
                 "PowerShell 7.x (pwsh.exe) is not currently installed on this PC.`n`nWould you like to download and install PowerShell 7 now?",
                 'PowerShell 7.x Not Installed',
                 'YesNo',
@@ -1245,10 +1422,8 @@ $cmbMode.Add_SelectedIndexChanged({
             return
         }
     }
-    else {
-        if ([string]::IsNullOrWhiteSpace($curIcon) -or ($curIcon -match '\\pwsh\.exe,0$')) {
-            $txtIconPath.Text = $ps5IconSpec
-        }
+    elseif ([string]::IsNullOrWhiteSpace($curIcon) -or ($curIcon -match '\\pwsh\.exe,0$')) {
+        $txtIconPath.Text = $ps5IconSpec
     }
 
     & $refreshModeStatus
@@ -1259,68 +1434,63 @@ $btnBrowse.Add_Click({
     $initDir = $desktopPath
     $currentText = $txtScriptPath.Text.Trim()
     if (-not [string]::IsNullOrWhiteSpace($currentText)) {
-        if (Test-Path -LiteralPath $currentText -PathType Container) {
-            $initDir = $currentText
-        } elseif (Test-Path -LiteralPath $currentText -PathType Leaf) {
-            $initDir = Split-Path -Path $currentText -Parent
-        }
+        if (Test-Path -LiteralPath $currentText -PathType Container) { $initDir = $currentText }
+        elseif (Test-Path -LiteralPath $currentText -PathType Leaf) { $initDir = Split-Path -Path $currentText -Parent }
     }
 
-    $dlg = New-Object System.Windows.Forms.OpenFileDialog -Property @{
-        Title            = 'Select a PowerShell Script (.ps1)'
-        Filter           = 'PowerShell Scripts (*.ps1)|*.ps1|All Files (*.*)|*.*'
-        InitialDirectory = $initDir
-        CheckFileExists  = $true
-        Multiselect      = $false
-    }
-    if ($dlg.ShowDialog($form) -eq 'OK') {
+    $dlg = New-Object Microsoft.Win32.OpenFileDialog
+    $dlg.Title            = 'Select a PowerShell Script (.ps1)'
+    $dlg.Filter           = 'PowerShell Scripts (*.ps1)|*.ps1|All Files (*.*)|*.*'
+    $dlg.InitialDirectory = $initDir
+    $dlg.CheckFileExists  = $true
+    $dlg.Multiselect      = $false
+
+    if ($dlg.ShowDialog($window) -eq $true) {
         $txtScriptPath.Text   = $dlg.FileName
         $txtShortcutName.Text = [System.IO.Path]::GetFileNameWithoutExtension($dlg.FileName)
-        $script:StatusKind    = 'Neutral'
-        $lblStatus.Text       = 'Ready to create Desktop shortcut.'
-        Apply-StatusStyle
+        Set-Status -Message 'Ready to create Desktop shortcut.' -Kind 'Neutral'
         & $refreshState
     }
-    $dlg.Dispose()
 })
 
-$openIconPickerForFile = {
-    param([string]$SeedPath, [int]$SeedIndex)
-    $sb = New-Object System.Text.StringBuilder(260)
-    [void]$sb.Append($SeedPath)
-    $idx = [int]$SeedIndex
-    if ([Win32ShellHelper]::PickIconDlg($form.Handle, $sb, $sb.Capacity, [ref]$idx) -ne 0) {
-        $txtIconPath.Text = "$([Environment]::ExpandEnvironmentVariables($sb.ToString())),$idx"
+$btnPickIconGrid.Add_Click({
+    $useDark = Resolve-UseDarkMode -Mode $script:CurrentThemeMode
+    $picked  = Show-IconPickerDialog -OwnerWindow $window -UseDarkMode $useDark -InitialIconSpec $txtIconPath.Text.Trim()
+    if ($picked) {
+        $txtIconPath.Text = $picked
     }
-}
+})
 
 $btnBrowseIcon.Add_Click({
     $parsed   = & $resolveIcon $txtIconPath.Text
     $pwshInfo = if ($cmbMode.SelectedIndex -eq 1) { Get-Pwsh7Info } else { $null }
     $fallback = if ($null -ne $pwshInfo) { $pwshInfo.IconPath } else { $ps5ExePath }
-    $seedFile = if (Test-Path -LiteralPath $parsed.File) { $parsed.File } else { $fallback }
-    $seedIdx  = if (Test-Path -LiteralPath $parsed.File) { $parsed.Index } else { 0 }
-    & $openIconPickerForFile $seedFile $seedIdx
-})
+    $initFile = if (Test-Path -LiteralPath $parsed.File) { $parsed.File } else { $fallback }
 
-$btnWinIcon.Add_Click({
-    & $openIconPickerForFile $winShellDll 0
+    $dlg = New-Object Microsoft.Win32.OpenFileDialog
+    $dlg.Title            = 'Select Icon Source (.ico, .exe, .dll)'
+    $dlg.Filter           = 'Icon Sources (*.ico;*.exe;*.dll)|*.ico;*.exe;*.dll|All Files (*.*)|*.*'
+    $dlg.InitialDirectory = Split-Path -Path $initFile -Parent
+    $dlg.CheckFileExists  = $true
+    if ($dlg.ShowDialog($window) -eq $true) {
+        $txtIconPath.Text = "$($dlg.FileName),0"
+    }
 })
 
 $btnResetIcon.Add_Click({ $txtIconPath.Text = (& $getDefaultIconForMode) })
 $txtIconPath.Add_TextChanged({ & $refreshIcon })
 $txtScriptPath.Add_TextChanged({ & $refreshState })
-$chkBypass.Add_CheckedChanged({ & $refreshState })
-$chkNoExit.Add_CheckedChanged({ & $refreshState })
+$chkBypass.Add_Click({ & $refreshState })
+$chkNoExit.Add_Click({ & $refreshState })
 $txtArgs.Add_TextChanged({ & $refreshState })
 
-$cmbWindow.Add_SelectedIndexChanged({
-    if ($cmbWindow.SelectedItem -eq 'Hidden') {
-        $chkNoExit.Checked = $false
-        $chkNoExit.Enabled = $false
+$cmbWindow.Add_SelectionChanged({
+    if ([string]$cmbWindow.SelectedItem -eq 'Hidden') {
+        $chkNoExit.IsChecked = $false
+        $chkNoExit.IsEnabled = $false
     }
     else {
-        $chkNoExit.Enabled = $true
+        $chkNoExit.IsEnabled = $true
     }
     & $refreshState
 })
@@ -1329,16 +1499,12 @@ $btnCreate.Add_Click({
     try {
         $scriptPath = $txtScriptPath.Text.Trim()
         if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
-            $script:StatusKind = 'Error'
-            $lblStatus.Text = 'Error: The selected script file does not exist.'
-            Apply-StatusStyle
+            Set-Status -Message 'Error: The selected script file does not exist.' -Kind 'Error'
             return
         }
         $iconInfo = & $resolveIcon $txtIconPath.Text
         if (-not (Test-Path -LiteralPath $iconInfo.File)) {
-            $script:StatusKind = 'Error'
-            $lblStatus.Text = 'Error: The selected icon file does not exist.'
-            Apply-StatusStyle
+            Set-Status -Message 'Error: The selected icon file does not exist.' -Kind 'Error'
             return
         }
 
@@ -1356,92 +1522,109 @@ $btnCreate.Add_Click({
 
         $shortcutPath = Join-Path -Path $desktopPath -ChildPath "$cleanName.lnk"
         if (Test-Path -LiteralPath $shortcutPath) {
-            $ow = [System.Windows.Forms.MessageBox]::Show($form, "Overwrite existing '$cleanName.lnk' on Desktop?", 'Confirm Overwrite', 'YesNo', 'Question')
+            $ow = [System.Windows.MessageBox]::Show($window, "Overwrite existing '$cleanName.lnk' on Desktop?", 'Confirm Overwrite', 'YesNo', 'Question')
             if ($ow -ne 'Yes') { return }
         }
 
-        # PowerShell 5.1 Mode
         if ($cmbMode.SelectedIndex -eq 0) {
             & $writeShortcutFile $ps5ExePath $shortcutPath $scriptPath $iconInfo.Spec 'PowerShell 5.1'
-            $script:StatusKind = 'Success'
-            $lblStatus.Text = "Created '$cleanName.lnk' (PowerShell 5.1) on your Desktop."
-            Apply-StatusStyle
+            Set-Status -Message "Created '$cleanName.lnk' (PowerShell 5.1) on your Desktop." -Kind 'Success'
             return
         }
 
-        # PowerShell 7.x Mode
         $pwsh7Info = Get-Pwsh7Info
         if ($null -ne $pwsh7Info) {
             & $writeShortcutFile $pwsh7Info.ExePath $shortcutPath $scriptPath $iconInfo.Spec 'PowerShell 7.x'
-            $script:StatusKind = 'Success'
-            $lblStatus.Text = "Created '$cleanName.lnk' (PowerShell 7.x) on your Desktop."
-            Apply-StatusStyle
+            Set-Status -Message "Created '$cleanName.lnk' (PowerShell 7.x) on your Desktop." -Kind 'Success'
             return
         }
 
-        # PowerShell 7.x is not installed -> Ask user before installing, then create shortcut
-        $ask = [System.Windows.Forms.MessageBox]::Show(
-            $form,
+        $ask = [System.Windows.MessageBox]::Show(
+            $window,
             "PowerShell 7.x (pwsh.exe) is not currently installed on this PC.`n`nWould you like to download and install PowerShell 7 now, and then create '$cleanName.lnk'?",
             'PowerShell 7.x Not Installed',
             'YesNo',
             'Question'
         )
         if ($ask -ne 'Yes') {
-            $script:StatusKind = 'Neutral'
-            $lblStatus.Text = 'Canceled: PowerShell 7.x is not installed.'
-            Apply-StatusStyle
+            Set-Status -Message 'Canceled: PowerShell 7.x is not installed.' -Kind 'Neutral'
             return
         }
 
         & $startPwsh7Install $true $shortcutPath $scriptPath $cleanName $iconInfo.Spec
     }
     catch {
-        $script:StatusKind = 'Error'
-        $lblStatus.Text = "Failed: $($_.Exception.Message)"
-        Apply-StatusStyle
+        Set-Status -Message "Failed: $($_.Exception.Message)" -Kind 'Error'
     }
 })
 
-$btnTheme.Add_Click({
-    $script:IsDarkMode = -not $script:IsDarkMode
-    Apply-Theme
+# Drag-and-Drop .ps1 or .ico Support Anywhere on the Window
+$window.Add_DragOver({
+    param($s, $e)
+    if ($e.Data.GetDataPresent([System.Windows.DataFormats]::FileDrop)) {
+        $e.Effects = [System.Windows.DragDropEffects]::Copy
+    }
+    else {
+        $e.Effects = [System.Windows.DragDropEffects]::None
+    }
+    $e.Handled = $true
 })
 
-$btnClose.Add_Click({ $form.Close() })
+$window.Add_Drop({
+    param($s, $e)
+    if ($e.Data.GetDataPresent([System.Windows.DataFormats]::FileDrop)) {
+        $files = $e.Data.GetData([System.Windows.DataFormats]::FileDrop)
+        if ($files -and $files.Count -gt 0) {
+            $dropped = $files[0]
+            if ($dropped -match '\.(ico|exe|dll)$') {
+                $txtIconPath.Text = "$dropped,0"
+                Set-Status -Message "Loaded icon source: $dropped" -Kind 'Neutral'
+            }
+            else {
+                $txtScriptPath.Text   = $dropped
+                $txtShortcutName.Text = [System.IO.Path]::GetFileNameWithoutExtension($dropped)
+                Set-Status -Message "Loaded script: $dropped" -Kind 'Neutral'
+                & $refreshState
+            }
+        }
+    }
+})
+
+$btnClose.Add_Click({ $window.Close() })
 
 if ($cmbMode.SelectedIndex -eq 1) {
     $initialInfo = Get-Pwsh7Info
-    if ($null -ne $initialInfo) {
-        $txtIconPath.Text = "$($initialInfo.IconPath),0"
-    }
+    if ($null -ne $initialInfo) { $txtIconPath.Text = "$($initialInfo.IconPath),0" }
 }
 
-Apply-Theme
-& $refreshModeStatus
+$script:IsInitializing = $false
+Apply-ActiveTheme
 & $refreshIcon
 & $refreshState
 
-$form.Add_Shown({
-    [Win32ShellHelper]::SetDarkTitleBar($form.Handle, $script:IsDarkMode)
-    [void][Win32ShellHelper]::SendMessage($txtScriptPath.Handle, 0x1501, [IntPtr]1, 'Click Browse to select a .ps1 script...')
-    & $refreshIcon
-
-    $form.WindowState = [System.Windows.Forms.FormWindowState]::Normal
-    $form.Activate()
-    $form.BringToFront()
-    [void][Win32ShellHelper]::ShowWindow($form.Handle, 5) # 5 = SW_SHOW
-    [void][Win32ShellHelper]::SetForegroundWindow($form.Handle)
+$window.Add_SourceInitialized({
+    Apply-ActiveTheme
+    [PSDeskCreator.NativeMethods]::HideConsoleWindow()
+    $wa = [System.Windows.SystemParameters]::WorkArea
+    $maxW = [Math]::Max(460, $wa.Width - 20)
+    $maxH = [Math]::Max(400, $wa.Height - 20)
+    $window.MinWidth  = [Math]::Min($window.MinWidth, $maxW)
+    $window.MinHeight = [Math]::Min($window.MinHeight, $maxH)
+    if ($window.Width -gt $maxW)  { $window.Width  = $maxW }
+    if ($window.Height -gt $maxH) { $window.Height = $maxH }
 })
 
-$form.Add_FormClosing({
+$window.Add_ContentRendered({
+    $window.Activate() | Out-Null
+})
+
+$window.Add_Closed({
+    [Microsoft.Win32.SystemEvents]::remove_UserPreferenceChanged($prefHandler)
     foreach ($t in @($script:ActiveTimers)) {
-        try { $t.Stop(); $t.Dispose() } catch { }
+        try { $t.Stop() } catch { }
     }
     $script:ActiveTimers.Clear()
 })
 
-[void]$form.ShowDialog()
-if ($null -ne $picIcon.Image) { $picIcon.Image.Dispose() }
-$form.Dispose()
+[void]$window.ShowDialog()
 
