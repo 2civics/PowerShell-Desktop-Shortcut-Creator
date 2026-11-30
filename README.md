@@ -149,3 +149,9 @@ Or run it directly by path:
 - **Added Hidden Window Shortcut Option:** Added a **Hidden** option to the **Window** dropdown to create shortcuts that execute target scripts with `-WindowStyle Hidden` (and start minimized to prevent window flash).
 - **Prevented Orphaned Background Processes:** Automatically disables `-NoExit` when **Hidden** is selected to prevent orphaned background PowerShell processes.
 - **Dynamic Command Preview Updates:** Updated the live command preview to reflect `-WindowStyle Hidden` dynamically.
+
+- ---
+
+## License
+
+Licensed under the [MIT License](LICENSE) — Copyright (c) 2026 Danny Wareham (`waresoft` / `2civics`).
