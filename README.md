@@ -4,6 +4,7 @@
 [![PowerShell Gallery Downloads](https://img.shields.io/powershellgallery/dt/create_desktop_shortcut?label=Downloads&color=16A34A&cacheSeconds=3600)](https://www.powershellgallery.com/packages/create_desktop_shortcut)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D6?logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZmYiPjxwYXRoIGQ9Ik0wIDMuNUw5LjggMi4xdjkuNEgwem0xMS0xLjZMMjQgMHYxMS41SDExek0wIDEyLjVoOS44djkuNEwwIDIwLjV6bTExIDBIMjRWMjRsLTEzLTEuOXoiIC8+PC9zdmc+)](https://github.com/2civics/PowerShell-Desktop-Shortcut-Creator)
 [![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207.x-5391FE?logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZmYiPjxwYXRoIGQ9Ik0zIDVsNyA3LTcgN3YtM2w0LTQtNC00VjV6bTggMTJoMTB2MkgxMXYtMnoiIC8+PC9zdmc+)](https://github.com/2civics/PowerShell-Desktop-Shortcut-Creator)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 A standalone, Windows 11 Fluent WPF GUI utility for creating .lnk Desktop shortcuts for PowerShell (.ps1) scripts, supporting Windows PowerShell 5.1 and PowerShell 7.x (pwsh.exe), adaptive Auto/Dark/Light themes, a visual icon grid picker with live preview, drag-and-drop, UAC elevation patching, and completely windowless background execution.
 
