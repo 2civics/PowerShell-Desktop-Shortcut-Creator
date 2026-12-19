@@ -72,8 +72,6 @@ Or download `create_desktop_shortcut.ps1` directly from the [GitHub Releases](ht
 
 ---
 
-```
-
 ## Installation (Windows Installer & Executable)
 
 Download the latest Windows installer (`*-Setup-*.exe`) from the **[Latest Release](https://github.com/2civics/PowerShell-Desktop-Shortcut-Creator/releases/latest)** page.
