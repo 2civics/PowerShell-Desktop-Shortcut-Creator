@@ -18,7 +18,6 @@ A standalone, Windows 11 Fluent WPF GUI utility for creating .lnk Desktop shortc
 ## Links
 
 * **PowerShell Gallery (Latest):** https://www.powershellgallery.com/packages/create_desktop_shortcut
-* **PowerShell Gallery (v1.1.0):** https://www.powershellgallery.com/packages/create_desktop_shortcut/1.1.0
 * **GitHub Repository:** https://github.com/2civics/PowerShell-Desktop-Shortcut-Creator
 * **Companion Suite (`PSGallery-Manager`):** https://www.powershellgallery.com/packages/PSGallery-Manager
 
@@ -127,6 +126,11 @@ Or run it directly by path:
 ---
 
 ## Changelog
+
+### What's New in v2.0.1
+
+- **Code signing:** Now signed with Microsoft Azure Artifact Signing (Authenticode).
+- **No functional changes:** Same code and behavior as the previous version—this patch bump is strictly to ship the signed release.
 
 ### What's New in v2.0.0
 
